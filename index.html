@@ -7,8 +7,8 @@
 <meta http-equiv="Pragma" content="no-cache" />
 <meta http-equiv="Expires" content="0" />
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22%3E%3Crect width=%2264%22 height=%2264%22 rx=%2216%22 fill=%22%232676d8%22/%3E%3Cpath d=%22M27 12h10v15h15v10H37v15H27V37H12V27h15z%22 fill=%22white%22/%3E%3C/svg%3E" />
-<title>سامانه توسعه سلامت میهن | نسخه ۰.۳۴.۰</title>
-<link rel="stylesheet" href="assets/css/styles.css?v=0.34.0" />
+<title>سامانه توسعه سلامت میهن | نسخه ۰.۳۴.۱</title>
+<link rel="stylesheet" href="assets/css/styles.css?v=0.34.1" />
 </head>
 <body>
 <div class="shell">
@@ -29,7 +29,7 @@
   <div class="side-note">Snapshot انبار از IMED دریافت می‌شود. اطلاعات و تطبیق‌ها روی همین مرورگر ذخیره می‌شوند؛ مرتب SQLite پشتیبان بگیر.</div>
 </aside>
 <main class="main">
-  <header class="topbar"><div><div class="eyebrow">سامانه کنترل اسناد، موجودی و فاکتورها</div><h1 id="pageTitle">داشبورد</h1></div><div class="top-actions"><span class="local-pill">نسخه ۰.۳۴.۰</span><span class="local-pill">● پایگاه داده SQLite محلی</span><button class="btn" id="exportSqliteTop">دانلود SQLite</button></div></header>
+  <header class="topbar"><div><div class="eyebrow">سامانه کنترل اسناد، موجودی و فاکتورها</div><h1 id="pageTitle">داشبورد</h1></div><div class="top-actions"><span class="local-pill">نسخه ۰.۳۴.۱</span><span class="local-pill">● پایگاه داده SQLite محلی</span><button class="btn" id="exportSqliteTop">دانلود SQLite</button></div></header>
 
   <section class="view active" id="view-dashboard">
     <div class="grid stats">
@@ -39,12 +39,15 @@
       <div class="card stat"><div><div class="label">نیازمند بررسی</div><div class="value" id="statPending">۰</div></div><div class="bubble">!</div></div><div class="card stat"><div><div class="label">ارزش مانده انبار مجازی IMED (ریال)</div><div class="value" id="statImedAmount">۰</div></div><div class="bubble">﷼</div></div><div class="card stat"><div><div class="label">ارزش فاکتورهای سپیدار در صف ثبت (ریال)</div><div class="value" id="statSepAmount">۰</div></div><div class="bubble">﷼</div></div>
     </div>
     <div class="card" id="confirmedStockDashboard" style="margin:16px 0">
-      <div class="section-head"><div><h2>تأثیر اسناد نهایی IMED بر انبار مجازی</h2><p>موجودی رسمی Snapshot دست‌نخورده نگهداری می‌شود؛ کاهش فقط پس از ورود تأییدیه واقعی سند در دفتر ثبت اعمال می‌شود.</p></div></div>
+      <div class="section-head"><div><h2>تأثیر اسناد نهایی IMED بر انبار مجازی</h2><p>موجودی رسمی Snapshot دست‌نخورده نگهداری می‌شود؛ در سایت آزمایشی صدور نهایی تأییدشده با شماره سند موجودی محاسباتی را کم می‌کند؛ تأیید گیرنده و Snapshot رسمی جدا پیگیری می‌شوند.</p></div></div>
       <div class="grid stats" style="margin-bottom:14px">
         <div class="card stat"><div><div class="label">مانده رسمی آخرین Snapshot (عدد)</div><div class="value" id="statOfficialStockQty">۰</div></div></div>
-        <div class="card stat"><div><div class="label">کاهش با اسناد تأییدشده پس از Snapshot (عدد)</div><div class="value" id="statReceiptDecrease">۰</div></div></div>
+        <div class="card stat"><div><div class="label">کاهش اسناد صادرشده، ثبت‌نشده در Snapshot (عدد)</div><div class="value" id="statReceiptDecrease">۰</div></div></div>
         <div class="card stat"><div><div class="label">مانده فعلی محاسباتی (عدد)</div><div class="value" id="statComputedStockQty">۰</div></div></div>
         <div class="card stat"><div><div class="label">تعداد اسناد IMED ثبت‌شده در دفتر (یکتا)</div><div class="value" id="statConfirmedReceiptCount">۰</div></div></div>
+        <div class="card stat"><div><div class="label">اسناد در انتظار تأیید گیرنده</div><div class="value" id="statReceiverPending">۰</div></div></div>
+        <div class="card stat"><div><div class="label">اسناد ردشده توسط گیرنده</div><div class="value" id="statReceiverRejected">۰</div></div></div>
+        <div class="card stat"><div><div class="label">برگشت موجودی منعکس‌نشده در Snapshot</div><div class="value" id="statReceiptReturn">۰</div></div></div>
       </div>
       <div class="notice info" id="confirmedStockStatus" role="status" aria-live="polite">در انتظار Snapshot رسمی و شماره سند نهایی.</div>
       <h3 style="margin:18px 0 10px">ثبت رسید نهایی از آرشیو رسمی IMED</h3>
@@ -57,8 +60,20 @@
         <div class="field"><label for="confirmedReceiptInventoryId">InventoryID موجود در Snapshot</label><input id="confirmedReceiptInventoryId" type="text" maxlength="30" inputmode="numeric" autocomplete="off" /></div>
         <div class="field"><label for="confirmedReceiptQuantity">تعداد ثبت‌شده برای این انبار</label><input id="confirmedReceiptQuantity" type="number" min="1" step="1" autocomplete="off" /></div>
       </div>
-      <label style="display:flex;align-items:center;gap:8px;margin:14px 0"><input type="checkbox" id="confirmedReceiptVerified" style="width:auto" /> شماره سند صادرشده را در آرشیو رسمی IMED کنترل کرده‌ام.</label>
-      <div class="actions"><button class="btn primary" id="saveConfirmedReceipt" type="button">ثبت تأییدیه و کسر از مانده محاسباتی</button><button class="btn" id="exportConfirmedReceipts" type="button">دانلود دفتر رسیدها (CSV)</button></div>
+      <label style="display:flex;align-items:center;gap:8px;margin:14px 0"><input type="checkbox" id="confirmedReceiptVerified" style="width:auto" /> شماره سند صادرشده را در فهرست اسناد توزیع IMED کنترل کرده‌ام. این مرحله تأیید گیرنده نیست.</label>
+      <div class="actions"><button class="btn primary" id="saveConfirmedReceipt" type="button">ثبت صدور نهایی و کاهش مانده محاسباتی</button><button class="btn" id="exportConfirmedReceipts" type="button">دانلود دفتر رسیدها (CSV)</button></div>
+      <div class="section-head" style="margin-top:20px"><div><h3>وضعیت تأیید یا رد توسط گیرنده</h3><p>وضعیت را از «لیست اسناد توزیع ثبت‌شده» در IMED اصلی کنترل کن. صدور سند از موجودی محاسباتی سایت آزمایشی کم می‌کند؛ تأیید گیرنده جدا پیگیری می‌شود.</p></div></div>
+      <div class="form-grid">
+        <div class="field"><label for="confirmedStatusReceipt">سند توزیع صادرشده</label><select id="confirmedStatusReceipt"><option value="">انتخاب سند</option></select></div>
+        <div class="field"><label for="confirmedStatusDecision">وضعیت مشاهده‌شده در IMED</label><select id="confirmedStatusDecision">
+          <option value="issued">صادرشده / در انتظار گیرنده</option>
+          <option value="accepted">تأییدشده توسط گیرنده</option>
+          <option value="rejected">ردشده توسط گیرنده</option>
+        </select></div>
+        <div class="field"><label for="confirmedStatusEvidence">شماره/شاهد تأیید وضعیت در IMED</label><input id="confirmedStatusEvidence" type="text" autocomplete="off" placeholder="شماره سند یا شناسه وضعیت در آرشیو رسمی" /></div>
+      </div>
+      <label style="display:flex;align-items:center;gap:8px;margin:14px 0"><input type="checkbox" id="confirmedStatusVerified" style="width:auto" /> وضعیت گیرنده را در سامانه اصلی IMED بررسی کرده‌ام.</label>
+      <div class="actions"><button class="btn primary" id="saveConfirmedStatus" type="button">ثبت تغییر وضعیت و محاسبه موجودی</button></div>
       <div id="confirmedReceiptsTable" style="margin-top:14px"></div>
     </div>
     <div class="smalltext" id="statFinancialCoverage">هر دو مبلغ بر اساس موجودی مثبت و فاکتورهای تطبیق‌شده است؛ موجودی بدون نرخ معتبر، صفر فرض نمی‌شود.</div>
@@ -223,15 +238,15 @@
         <div class="notice info" id="cloudSyncStatus" style="margin-top:12px">حالت آفلاین فعال است؛ اطلاعات روی همین دستگاه ذخیره می‌شوند.</div>
         <div class="smalltext">کد اتصال فقط در همین مرورگر نگهداری می‌شود و داخل فایل‌های عمومی برنامه قرار نمی‌گیرد. برای شروع، «فعال‌سازی همگام‌سازی» را انتخاب کن؛ برنامه پیش از جایگزینی اطلاعات، تعداد رکوردها را نشان می‌دهد.</div>
       </div>
-      <div class="notice info" style="margin-top:16px">ذخیره محلی SQLite همچنان به‌عنوان نسخه پشتیبان فعال است؛ برای خروجی مستقل، دکمه «دانلود پایگاه داده SQLite» را بزنید.</div><div class="footer-note">نسخه ۰.۳۴.۰ — همگام‌سازی امن و ذخیره محلی پشتیبان.</div>
+      <div class="notice info" style="margin-top:16px">ذخیره محلی SQLite همچنان به‌عنوان نسخه پشتیبان فعال است؛ برای خروجی مستقل، دکمه «دانلود پایگاه داده SQLite» را بزنید.</div><div class="footer-note">نسخه ۰.۳۴.۱ — همگام‌سازی امن و ذخیره محلی پشتیبان.</div>
     </div>
   </section>
 </main>
 </div>
 <div class="toast" id="toast"></div>
-<script src="assets/js/receiver-matcher.js?v=0.34.0"></script>
-<script src="assets/js/confirmed-stock.js?v=0.34.0"></script>
-<script src="assets/js/app.js?v=0.34.0"></script>
+<script src="assets/js/receiver-matcher.js?v=0.34.1"></script>
+<script src="assets/js/confirmed-stock.js?v=0.34.1"></script>
+<script src="assets/js/app.js?v=0.34.1"></script>
 </body>
 </html>
 
