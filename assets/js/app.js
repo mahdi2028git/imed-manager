@@ -254,7 +254,12 @@ function mergeConfirmedReceiptEvents(local,remote){
   const earlier=merged.get(e.id);
   if(earlier){
    if(['receiptNo','invoiceNo','invoiceDate','irc','inventoryId','quantity'].some(k=>String(earlier[k])!==String(e[k])))throw new Error('تعارض شماره سند IMED در نسخه ابری؛ اطلاعات موجود تغییر نکرد.');
-   merged.set(e.id,{...earlier,reflectedAt:earlier.reflectedAt||e.reflectedAt||''});
+   const beforeStatus=window.IMEDConfirmedStock.status(earlier),incomingStatus=window.IMEDConfirmedStock.status(e);
+   const beforeTime=earlier.statusUpdatedAt||earlier.recordedAt||'',incomingTime=e.statusUpdatedAt||e.recordedAt||'';
+   if(beforeStatus!==incomingStatus&&beforeTime===incomingTime)throw new Error('تعارض وضعیت سند IMED در نسخه پشتیبان؛ برای جلوگیری از خطا همگام‌سازی متوقف شد.');
+   const newer=incomingTime>beforeTime?e:earlier;
+   merged.set(e.id,{...newer,reflectedAt:earlier.reflectedAt||e.reflectedAt||'',
+     reversalReflectedAt:earlier.reversalReflectedAt||e.reversalReflectedAt||''});
   }else merged.set(e.id,e);
  }
  return [...merged.values()];
@@ -269,19 +274,30 @@ function renderConfirmedStock(){
  const set=(name,value)=>{if($(name))$(name).textContent=faNum(value)};
  set('statOfficialStockQty',info.snapshotQty);
  set('statReceiptDecrease',info.appliedDecrease);
+ set('statReceiptReturn',info.appliedReturn);
+ set('statReceiverPending',info.issuedDocuments);
+ set('statReceiverRejected',info.rejectedDocuments);
  set('statComputedStockQty',info.currentQty);
  set('statConfirmedReceiptCount',info.confirmedDocuments);
  if($('confirmedStockStatus'))$('confirmedStockStatus').textContent=
-  'مبنای رسمی: '+faNum(info.snapshotQty)+' عدد از آخرین Snapshot؛ کاهش اسناد تأییدشده پس از Snapshot: '+faNum(info.appliedDecrease)+
-  ' عدد؛ مانده محاسباتی: '+faNum(info.currentQty)+' عدد. مجموع تاریخی ثبت‌ها: '+faNum(info.confirmedQty)+
-  ' عدد در '+faNum(info.confirmedLines)+' ردیف.'+
-  (info.unmatchedPending?' هشدار: '+faNum(info.unmatchedPending)+' ثبت، InventoryID متناظر در Snapshot فعلی ندارند.':'')+
-  (info.overbooked?' هشدار: '+faNum(info.overbooked)+' عدد بیشتر از موجودی رسمی گزارش شده است.':'')+
-  ' موجودی محاسباتی جایگزین تأیید رسمی موجودی در سایت IMED نیست.';
+  'مانده رسمی آخرین Snapshot: '+faNum(info.snapshotQty)+'؛ کاهش اسناد صادرشده و هنوز منعکس‌نشده در Snapshot: '+faNum(info.appliedDecrease)+
+  '؛ برگشت اسناد ردشده و هنوز منعکس‌نشده در Snapshot: '+faNum(info.appliedReturn)+
+  '؛ مانده محاسباتی: '+faNum(info.currentQty)+'. وضعیت گیرنده: '+faNum(info.issuedDocuments)+
+  ' سند در انتظار، '+faNum(info.acceptedDocuments)+' سند تأییدشده، '+faNum(info.rejectedDocuments)+' سند ردشده.'+
+  (info.unmatchedPending?' هشدار: '+faNum(info.unmatchedPending)+' ردیف با InventoryID ناموجود در Snapshot فعلی.':'')+
+  (info.overbooked?' هشدار: '+faNum(info.overbooked)+' واحد بیش از موجودی موجود.':'')+
+  ' موجودی محاسباتی باید با انبار مجازی رسمی IMED کنترل شود؛ در سایت آزمایشی صدور نهایی با شماره سند رسمی موجودی محاسباتی را کم می‌کند؛ تأیید گیرنده جدا پیگیری می‌شود.';
+ const selector=$('confirmedStatusReceipt');
+ if(selector){
+  const selected=selector.value;
+  selector.innerHTML='<option value="">انتخاب شماره سند</option>'+
+   (state.confirmedStockEvents||[]).map(e=>'<option value="'+esc(e.id)+'">'+esc(e.receiptNo)+' — '+esc(e.irc)+' — '+esc(e.inventoryId)+'</option>').join('');
+  if(state.confirmedStockEvents.some(e=>e.id===selected))selector.value=selected;
+ }
  if($('confirmedReceiptsTable')){
   const events=(state.confirmedStockEvents||[]).slice(-8).reverse();
   $('confirmedReceiptsTable').innerHTML=events.length?'<div class="table-wrap"><table><thead><tr><th>شماره سند IMED</th><th>فاکتور سپیدار</th><th>IRC</th><th>InventoryID</th><th>تعداد</th><th>وضعیت</th></tr></thead><tbody>'+
-    events.map(e=>'<tr><td>'+esc(e.receiptNo)+'</td><td>'+esc(e.invoiceNo)+' / '+esc(e.invoiceDate)+'</td><td class="mono">'+esc(e.irc)+'</td><td>'+esc(e.inventoryId)+'</td><td>'+faNum(e.quantity)+'</td><td>'+(e.reflectedAt?'لحاظ‌شده در Snapshot':'کسر محاسباتی')+'</td></tr>').join('')+'</tbody></table></div>':'<div class="smalltext">هنوز هیچ رسید تأییدشده‌ای ثبت نشده است.</div>';
+    events.map(e=>'<tr><td>'+esc(e.receiptNo)+'</td><td>'+esc(e.invoiceNo)+' / '+esc(e.invoiceDate)+'</td><td class="mono">'+esc(e.irc)+'</td><td>'+esc(e.inventoryId)+'</td><td>'+faNum(e.quantity)+'</td><td>'+({issued:'صادرشده / در انتظار تأیید',accepted:'تأییدشده',rejected:'ردشده / برگشت موجودی'}[window.IMEDConfirmedStock.status(e)])+'</td></tr>').join('')+'</tbody></table></div>':'<div class="smalltext">هنوز هیچ رسید تأییدشده‌ای ثبت نشده است.</div>';
  }
 }
 if($('saveConfirmedReceipt'))$('saveConfirmedReceipt').onclick=async()=>{
@@ -297,11 +313,29 @@ if($('saveConfirmedReceipt'))$('saveConfirmedReceipt').onclick=async()=>{
   $('confirmedReceiptVerified').checked=false;
   $('confirmedReceiptNo').value='';
   $('confirmedReceiptQuantity').value='';
-  toast('رسید ثبت شد؛ موجودی محاسباتی فقط یک بار کاهش یافت.');
+  toast('صدور رسمی ثبت شد؛ موجودی محاسباتی سایت آزمایشی کاهش یافت.');
  }catch(err){console.warn('Confirmed stock receipt rejected:',err);toast('رسید ذخیره نشد: '+err.message)}
 };
+if($('saveConfirmedStatus'))$('saveConfirmedStatus').onclick=async()=>{
+ try{
+  if(!$('confirmedStatusVerified')?.checked)throw new Error('وضعیت سند را ابتدا در لیست رسمی اسناد توزیع IMED کنترل کن.');
+  const docId=$('confirmedStatusReceipt').value,decision=$('confirmedStatusDecision').value;
+  const evidence=$('confirmedStatusEvidence').value.trim();
+  const index=state.confirmedStockEvents.findIndex(e=>e.id===docId);
+  if(index<0)throw new Error('شماره سند انتخاب نشده است.');
+  const old=state.confirmedStockEvents[index];
+  const updated=window.IMEDConfirmedStock.changeStatus(state.confirmedStockEvents,docId,decision,evidence);
+  state.confirmedStockEvents[index]=updated;
+  try{await saveQueue;writeStateToSQLite();await persistSQLiteToBrowser()}
+  catch(err){state.confirmedStockEvents[index]=old;console.error('IMED status store failed:',err);throw new Error('وضعیت در SQLite ذخیره نشد: '+err.message)}
+  $('confirmedStatusVerified').checked=false;$('confirmedStatusEvidence').value='';
+  refresh();
+  if(cloudEnabled){try{await cloudPushSnapshot()}catch(err){cloudEnabled=false;cloudStatus('تغییر وضعیت محلی ذخیره شد اما همگام‌سازی ابری ناموفق بود: '+err.message)}}
+  toast('وضعیت ثبت شد؛ اثر کاهش یا برگشت موجودی محاسبه شد.');
+ }catch(err){console.error('IMED receiver status rejected:',err);toast('وضعیت ذخیره نشد: '+err.message)}
+};
 if($('exportConfirmedReceipts'))$('exportConfirmedReceipts').onclick=()=>{
- downloadCSV([['شماره سند رسمی IMED','شماره فاکتور سپیدار','تاریخ فاکتور','IRC','InventoryID','تعداد','تاریخ ثبت','لحاظ‌شده در Snapshot'],...(state.confirmedStockEvents||[]).map(e=>[e.receiptNo,e.invoiceNo,e.invoiceDate,e.irc,e.inventoryId,e.quantity,e.recordedAt,e.reflectedAt||''])],'imed_confirmed_receipts.csv');
+ downloadCSV([['شماره سند رسمی IMED','شماره فاکتور سپیدار','تاریخ فاکتور','IRC','InventoryID','تعداد','تاریخ ثبت','وضعیت گیرنده','شاهد وضعیت','لحاظ کسر در Snapshot','لحاظ برگشت در Snapshot'],...(state.confirmedStockEvents||[]).map(e=>[e.receiptNo,e.invoiceNo,e.invoiceDate,e.irc,e.inventoryId,e.quantity,e.recordedAt,window.IMEDConfirmedStock.status(e),e.statusEvidence||'',e.reflectedAt||'',e.reversalReflectedAt||''])],'imed_confirmed_receipts.csv');
 };
 function refresh(){
  activePositiveIrcs=new Set(positiveInventoryByIrc(effectiveVirtualInventory()).keys());
@@ -1238,10 +1272,14 @@ $('inventorySnapshotInput').onchange=async e=>{
      const m=new Map(state.virtualInventory.map(v=>[String(v.inventoryId),v]));
      cleaned.forEach(v=>m.set(String(v.inventoryId),v));state.virtualInventory=[...m.values()];
    }else state.virtualInventory=cleaned;
-   const candidates=window.IMEDConfirmedStock.reconcileCandidates(oldInventoryForReconcile,state.virtualInventory,state.confirmedStockEvents);
-   if(candidates.length&&confirm('در Snapshot تازه، کاهش متناظر با '+faNum(candidates.length)+' ردیف ثبت‌شده دیده می‌شود. آیا تأیید می‌کنی که این کاهش در موجودی رسمی IMED لحاظ شده تا دوباره کم نشود؟')){
-    const ids=new Set(candidates),when=new Date().toISOString();
+   const transitions=window.IMEDConfirmedStock.reconcileTransitions(oldInventoryForReconcile,state.virtualInventory,state.confirmedStockEvents);
+   if(transitions.issued.length&&confirm('در Snapshot تازه کاهش متناظر با '+faNum(transitions.issued.length)+' ردیف دیده شده است. آیا کاهش را با شماره اسناد صادرشده در لیست رسمی IMED کنترل و تأیید می‌کنی؟')){
+    const ids=new Set(transitions.issued),when=new Date().toISOString();
     state.confirmedStockEvents=state.confirmedStockEvents.map(e=>ids.has(e.id)?{...e,reflectedAt:when}:e);
+   }
+   if(transitions.returned.length&&confirm('در Snapshot تازه برگشت متناظر با '+faNum(transitions.returned.length)+' ردیف ردشده دیده شده است. آیا برگشت را با وضعیت رد در لیست رسمی IMED کنترل و تأیید می‌کنی؟')){
+    const ids=new Set(transitions.returned),when=new Date().toISOString();
+    state.confirmedStockEvents=state.confirmedStockEvents.map(e=>ids.has(e.id)?{...e,reversalReflectedAt:when}:e);
    }
    state.virtualInventoryMeta={fetchedAt:meta.fetchedAt||new Date().toISOString(),sourceUrl:meta.sourceUrl||'',pageTitle:meta.pageTitle||f.name,rowCount:state.virtualInventory.length,mergedPages:$('mergeInventorySnapshots').checked?(num(state.virtualInventoryMeta?.mergedPages)||1)+1:1};
    await save();renderInventory();toast(`${faNum(cleaned.length)} ردیف انبار مجازی IMED از فایل وارد شد`);
