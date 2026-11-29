@@ -289,7 +289,7 @@ function renderSep(){
   else g.totalValue+=num(amount);
  });
  const matches=[...groups.values()].filter(g=>!query||norm([g.number,g.date,g.customer].join(' ')).includes(query)||g.lines.some(s=>norm([s.product,s.fullPersianName,s.irc].join(' ')).includes(query)));
- matches.sort((a,b)=>dateOrderValue(a.date)-dateOrderValue(b.date)||a.number.localeCompare(b.number,'fa',{numeric:true})||a.customer.localeCompare(b.customer,'fa'));
+ matches.sort((a,b)=>((($('sepDateSort')?.value||'asc')==='desc'?-1:1)*(dateOrderValue(a.date)-dateOrderValue(b.date)))||a.number.localeCompare(b.number,'fa',{numeric:true})||a.customer.localeCompare(b.customer,'fa'));
  const totalPages=Math.max(1,Math.ceil(matches.length/sepPageSize));
  sepPage=Math.min(Math.max(1,sepPage),totalPages);
  const from=(sepPage-1)*sepPageSize,visible=matches.slice(from,from+sepPageSize);
@@ -316,6 +316,7 @@ $('distSearch').addEventListener('input',renderDist);
 let sepSearchDebounce=null;
 $('sepSearch').addEventListener('input',()=>{sepPage=1;clearTimeout(sepSearchDebounce);sepSearchDebounce=setTimeout(renderSep,180)});
 $('sepPageSize').addEventListener('change',e=>{const value=Number(e.target.value);sepPageSize=value===10?10:7;sepPage=1;renderSep()});
+$('sepDateSort').addEventListener('change',()=>{sepPage=1;renderSep()});
 $('sepPager').addEventListener('click',e=>{const button=e.target.closest('button[data-sep-page]');if(!button||button.disabled)return;const n=Number(button.dataset.sepPage);if(!Number.isInteger(n)||n<1)return;sepPage=n;renderSep();$('sepTable').scrollIntoView({block:'start',behavior:'smooth'})});
 $('deleteAllSepidar').onclick=async()=>{if(!state.sepidar.length)return toast('اطلاعات سپیدار خالی است');if(!confirm(`تمام ${faNum(state.sepidar.length)} ردیف سپیدار و همه تخصیص‌های قبلی حذف شوند؟ اسناد IMED و انبار مجازی باقی می‌مانند.`))return;const oldCount=state.sepidar.length;state.sepidar=[];state.allocations={};invalidateSepidarSearchIndex();await save();toast(`${faNum(oldCount)} ردیف سپیدار و تخصیص‌های وابسته حذف شدند؛ حالا فایل را دوباره وارد کن.`);goto('sepidar')};
 function refreshDocOptions(){let el=$('reconcileDoc');if(!el)return;let prev=el.value||state.currentDoc;el.innerHTML='<option value="">انتخاب کنید</option>'+state.imed.slice().sort((a,b)=>dateOrderValue(a.distributionDate)-dateOrderValue(b.distributionDate)).map(d=>`<option value="${d.id}">${esc(d.distributionNo||'بدون شماره')} — ${esc(d.distributionDate||'بدون تاریخ')} — TypeID: ${esc(d.typeId||inferTypeId(d)||'نامشخص')} — ${esc(d.product||'بدون نام')} — ${faNum(d.quantity)}</option>`).join('');if(state.imed.some(d=>d.id===prev))el.value=prev;}
