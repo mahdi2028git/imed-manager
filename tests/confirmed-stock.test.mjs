@@ -1,30 +1,46 @@
 import assert from 'node:assert/strict';
 import '../assets/js/confirmed-stock.js';
 const x=globalThis.IMEDConfirmedStock;
-assert.ok(x,'ledger helper missing');
-const stock=[{inventoryId:'1145370',irc:'5499896013926258',remainingQty:1000},{inventoryId:'1145370',irc:'5499896013926258',remainingQty:950},{inventoryId:'1145371',irc:'1426250393192361',remainingQty:100}];
-const original=JSON.stringify(stock);
-const first=x.prepare({receiptNo:'IMED-RECEIPT-100',invoiceNo:'253',invoiceDate:'1399/04/18',irc:'5499896013926258',inventoryId:'1145370',quantity:50},stock,[]);
-const events=[first];
-const summary=x.summarize(stock,events);
-assert.equal(summary.snapshotQty,1050);
-assert.equal(summary.currentQty,1000);
-assert.equal(summary.appliedDecrease,50);
-assert.equal(summary.confirmedDocuments,1);
-assert.equal(summary.projected.get('5499896013926258|1145370'),900);
-assert.equal(JSON.stringify(stock),original,'official stock must not mutate');
-assert.throws(()=>x.prepare({receiptNo:'IMED-RECEIPT-100',invoiceNo:'253',invoiceDate:'1399/04/18',irc:'5499896013926258',inventoryId:'1145370',quantity:50},stock,events),/قبلاً/);
-assert.throws(()=>x.prepare({receiptNo:'IMED-RECEIPT-101',invoiceNo:'253',invoiceDate:'1399/04/18',irc:'5499896013926258',inventoryId:'1145370',quantity:901},stock,events),/بیشتر/);
-assert.throws(()=>x.prepare({receiptNo:'IMED-RECEIPT-101',invoiceNo:'253',invoiceDate:'1399/04/18',irc:'5499896013926258',inventoryId:'12345678',quantity:10},stock,events),/Snapshot/);
-const newSnapshot=[{inventoryId:'1145370',irc:'5499896013926258',remainingQty:900},{inventoryId:'1145371',irc:'1426250393192361',remainingQty:100}];
-assert.deepEqual(x.reconcileCandidates(stock,newSnapshot,events),[first.id]);
-const reflected=x.summarize(newSnapshot,[{...first,reflectedAt:'2026-11-29T10:00:00Z'}]);
-assert.equal(reflected.appliedDecrease,0,'reflected receipts must not be subtracted again');
-assert.equal(reflected.currentQty,1000);
-assert.equal(reflected.confirmedQty,50);
-const missing=x.summarize([],events);
-assert.equal(missing.unmatchedPending,1);
-assert.equal(missing.currentQty,0);
-console.log('confirmed-stock tests passed: unique receipts, quantity limits, immutable snapshot, reconciliation, no double subtraction');
+assert.ok(x,'confirmed stock module missing');
+const originalStock=[{inventoryId:'1145370',irc:'5499896013926258',remainingQty:950},
+ {inventoryId:'1145371',irc:'1426250393192361',remainingQty:100}];
+const original=JSON.stringify(originalStock);
+const doc={
+ receiptNo:'IMED-RECEIPT-100',invoiceNo:'253',invoiceDate:'1399/04/18',
+ irc:'5499896013926258',inventoryId:'1145370',quantity:50
+};
+const issued=x.prepare(doc,originalStock,[]);
+assert.equal(issued.status,'issued');
+const issuedBalance=x.summarize(originalStock,[issued]);
+assert.equal(issuedBalance.snapshotQty,1050);
+assert.equal(issuedBalance.currentQty,1000,'official issuance deducts 50 in test site');
+assert.equal(issuedBalance.appliedDecrease,50);
+assert.equal(issuedBalance.issuedDocuments,1);
+assert.equal(issuedBalance.projected.get('5499896013926258|1145370'),900);
+assert.equal(JSON.stringify(originalStock),original,'official snapshot must not be changed');
+assert.throws(()=>x.prepare(doc,originalStock,[issued]),/قبلاً/);
+assert.throws(()=>x.prepare({...doc,receiptNo:'IMED-RECEIPT-101',quantity:901},originalStock,[issued]),/بیشتر/);
+assert.throws(()=>x.prepare({...doc,receiptNo:'IMED-RECEIPT-102',inventoryId:'12345678'},originalStock,[issued]),/Snapshot/);
+const accepted=x.changeStatus([issued],issued.id,'accepted','IMED-confirmation-100');
+assert.equal(x.summarize(originalStock,[accepted]).currentQty,1000,'accepting must not deduct twice');
+assert.equal(x.summarize(originalStock,[accepted]).appliedDecrease,50);
+const rejected=x.changeStatus([issued],issued.id,'rejected','IMED-rejection-100');
+assert.equal(x.summarize(originalStock,[rejected]).currentQty,1050,'rejected doc must refund previously projected quantity');
+assert.equal(x.summarize(originalStock,[rejected]).appliedDecrease,0);
+assert.throws(()=>x.changeStatus([rejected],issued.id,'accepted','new-acceptance'),/ردشده/);
+const officialAfterIssuance=[{inventoryId:'1145370',irc:'5499896013926258',remainingQty:900},
+ {inventoryId:'1145371',irc:'1426250393192361',remainingQty:100}];
+assert.deepEqual(x.reconcileCandidates(originalStock,officialAfterIssuance,[issued]),[issued.id]);
+const reflected=x.summarize(officialAfterIssuance,[{...issued,reflectedAt:'2026-11-29T15:00:00Z'}]);
+assert.equal(reflected.currentQty,1000,'snapshot includes issuance, so no second deduction');
+assert.equal(reflected.appliedDecrease,0);
+const rejectedAfterReflection=x.changeStatus([{...issued,reflectedAt:'2026-11-29T15:00:00Z'}],issued.id,'rejected','IMED-rejected-100');
+assert.equal(x.summarize(officialAfterIssuance,[rejectedAfterReflection]).currentQty,1050,'rejected after stock decrease adds projected refund until official snapshot');
+const officialAfterRefund=[{inventoryId:'1145370',irc:'5499896013926258',remainingQty:950},
+ {inventoryId:'1145371',irc:'1426250393192361',remainingQty:100}];
+assert.deepEqual(x.reconcileTransitions(officialAfterIssuance,officialAfterRefund,[rejectedAfterReflection]).returned,[issued.id]);
+assert.equal(x.summarize(officialAfterRefund,[{...rejectedAfterReflection,reversalReflectedAt:'2026-11-29T16:00:00Z'}]).currentQty,1050);
+assert.equal(x.summarize([], [issued]).unmatchedPending,1);
+console.log('PASS: on issuance decrement, acceptance no double-count, rejection refunds, dedupe, official snapshot reconciliation');
 
 [executed on device: DESKTOP-952BNEM (1ab01b8b-aeba-4477-a242-c078e2400c8d)]
