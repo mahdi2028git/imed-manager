@@ -115,8 +115,15 @@ async function verifyApiKey(request, env) {
     crypto.subtle.digest("SHA-256", encoder.encode(supplied)),
     crypto.subtle.digest("SHA-256", encoder.encode(expected))
   ]);
-  const a=new Uint8Array(suppliedHash),b=new Uint8Array(expectedHash);
-  let diff=0;for(let i=0;i<a.length;i++)diff|=a[i]^b[i];return diff===0;
+  const a = new Uint8Array(suppliedHash), b = new Uint8Array(expectedHash);
+  // Cloudflare Workers exposes this constant-time primitive; preserve a
+  // fixed-length fallback for runtimes where it is not available.
+  if (typeof crypto.subtle.timingSafeEqual === "function") {
+    return crypto.subtle.timingSafeEqual(a, b);
+  }
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+  return diff === 0;
 }
 
 function decodeBase64Chunk(value) {

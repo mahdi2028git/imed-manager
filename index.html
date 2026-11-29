@@ -100,8 +100,8 @@
 
   <section class="view" id="view-sepidar">
     <div class="card">
-      <div class="section-head"><div><h2>جزئیات فاکتورهای سپیدار</h2><p>هر ردیف کالا از فاکتور با تاریخ، تعداد و فی خودش ذخیره می‌شود.</p></div><div class="actions" style="margin:0"><input id="sepSearch" placeholder="جست‌وجو شماره فاکتور، کالا یا IRC" style="border:1px solid var(--line);border-radius:9px;padding:9px 11px;min-width:220px"/><button class="btn small" id="exportSep">خروجی CSV</button><button class="btn small" id="deleteAllSepidar">حذف همه اطلاعات سپیدار</button></div></div>
-      <div id="sepTable"></div>
+      <div class="section-head"><div><h2>جزئیات فاکتورهای سپیدار</h2><p>هر ردیف کالا از فاکتور با تاریخ، تعداد و فی خودش ذخیره می‌شود.</p></div><div class="actions" style="margin:0"><input id="sepSearch" placeholder="جست‌وجو شماره فاکتور، کالا یا IRC" style="border:1px solid var(--line);border-radius:9px;padding:9px 11px;min-width:220px"/><label for="sepPageSize" class="smalltext">فاکتور در هر صفحه</label><label for="sepDateSort" class="smalltext">ترتیب تاریخ</label><select id="sepDateSort" aria-label="مرتب‌سازی بر اساس تاریخ فاکتور" style="border:1px solid var(--line);border-radius:9px;padding:9px 11px"><option value="asc">قدیمی به جدید ↑</option><option value="desc">جدید به قدیمی ↓</option></select><select id="sepPageSize" aria-label="تعداد فاکتور در هر صفحه" style="border:1px solid var(--line);border-radius:9px;padding:9px 11px"><option value="7">۷ فاکتور</option><option value="10">۱۰ فاکتور</option></select><button class="btn small" id="exportSep">خروجی CSV</button><button class="btn small" id="deleteAllSepidar">حذف همه اطلاعات سپیدار</button></div></div>
+      <div id="sepTable"></div><nav id="sepPager" class="actions" style="justify-content:center;flex-wrap:wrap;margin-top:14px" aria-label="صفحه‌بندی فاکتورهای سپیدار"></nav>
     </div>
   </section>
 
