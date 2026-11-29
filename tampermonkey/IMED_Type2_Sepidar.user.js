@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name IMED Type 2 Sepidar v2.39 safe
+// @name IMED Type 2 Sepidar
 // @namespace https://github.com/mahdi2028git/imed-manager
-// @version 2.40
+// @version 2.41
 // @updateURL https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Type2_Sepidar.user.js
 // @downloadURL https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Type2_Sepidar.user.js
 // @match https://register.imed.ir/SaleDistribution/Dist/Dist_QuotaDistribution.aspx*
@@ -455,21 +455,62 @@
     console.table(report);console.info('IMED batch preflight', {total:report.length,queued:report.filter(r=>r.candidates).length,eligible:report.filter(r=>r.eligible).length,submitted:0});return report;
   };
   const repairDraft=()=>{check();if(!state?.lines?.length)fail('No preserved invoice state.');if(state.tempSave)fail('Previous save requested; verify server status before retry.');const rows=draft();if(!rows.length)fail('No existing draft.');return resume();};
-  window.IMED={receiverStep,repairDraft,resume,batchAudit,queue,list,review,load,loadText,loadInvoice:(no,date)=>load({no,date}),plan,unitRials,status:()=>state?.temporalPolicyVersion!==2?{stage:'old-state-blocked'}:state?.tempSave?state.tempSave:state.finished?{stage:'filled'}:state.lines.some(x=>!x.ids?.length)?{stage:'no-date-valid-stock',lines:state.lines}:plan(),temporaryStatus,retryTemporary,recoverMissingDraft,search,add,fill,diagnose,retryAuto,checkboxes:checkboxReport,selectInventory,allocation:()=>{const l=selected();const a=allocate(plan().candidates,l.quantity);console.table(a);return a;}};
+  // Batch runner: sequential, persistent, and fail-closed. Never auto-issue or re-submit an unverified save.
+  const BATCH_KEY='IMED.batch.v241';
+  const batchRead=()=>{try{return JSON.parse(sessionStorage.getItem(BATCH_KEY)||'null')}catch{return null}};
+  const batchWrite=b=>sessionStorage.setItem(BATCH_KEY,JSON.stringify(b));
+  const batchStatus=()=>batchRead()||{stage:'not-started'};
+  const batchStop=()=>{const b=batchRead();if(b){b.running=false;b.stage='paused';batchWrite(b)}return batchStatus()};
+  const batchStart=()=>{
+    check();
+    if(state?.lines?.length||draft().length||found().some(x=>x.box.checked))fail('Existing invoice/draft must be reconciled before batch start; nothing cleared.');
+    const existing=batchRead();if(existing?.running)fail('Batch already running');
+    const b={running:true,stage:'running',cursor:0,processed:[],startedAt:new Date().toISOString()};
+    batchWrite(b);return batchTick();
+  };
+  const batchTick=()=>{
+    const b=batchRead();if(!b?.running)return batchStatus();
+    if(state?.tempSave){b.running=false;b.stage='awaiting-server-save-verification';b.pendingInvoice=state.tempSave.invoice;batchWrite(b);return b}
+    if(state?.lines?.length){
+      if(state.temporalPolicyVersion!==2){b.running=false;b.stage='old-state-blocked';batchWrite(b);return b}
+      try{const result=resume();b.stage='invoice-in-progress';b.lastResult=String(result).slice(0,160);batchWrite(b);return b}
+      catch(e){b.running=false;b.stage='error';b.error=String(e.message);batchWrite(b);return b}
+    }
+    const q=queue();
+    while(b.cursor<q.length){
+      const item=q[b.cursor++];
+      if(b.processed.some(x=>x.no===item.no&&x.date===item.date))continue;
+      if(!item.rows){b.processed.push({...item,stage:'skipped-no-lines'});continue}
+      batchWrite(b);
+      try{const result=load(item.index);b.stage='invoice-in-progress';b.current={no:item.no,date:item.date,index:item.index};b.lastResult=String(result).slice(0,160);batchWrite(b);return b}
+      catch(e){b.running=false;b.stage='error';b.error=String(e.message);batchWrite(b);return b}
+    }
+    b.running=false;b.stage='completed-queue';batchWrite(b);return b;
+  };
+  const batchSchedule=()=>{const b=batchRead();if(!b?.running)return;
+    // Only continue when the previous request has not reached a save boundary.
+    if(state?.tempSave)return batchTick();
+    window.setTimeout(()=>{if(batchRead()?.running)batchTick()},900);
+  };
+  window.IMED={batchStart,batchStop,batchStatus,batchTick,receiverStep,repairDraft,resume,batchAudit,queue,list,review,load,loadText,loadInvoice:(no,date)=>load({no,date}),plan,unitRials,status:()=>state?.temporalPolicyVersion!==2?{stage:'old-state-blocked'}:state?.tempSave?state.tempSave:state.finished?{stage:'filled'}:state.lines.some(x=>!x.ids?.length)?{stage:'no-date-valid-stock',lines:state.lines}:plan(),temporaryStatus,retryTemporary,recoverMissingDraft,search,add,fill,diagnose,retryAuto,checkboxes:checkboxReport,selectInventory,allocation:()=>{const l=selected();const a=allocate(plan().candidates,l.quantity);console.table(a);return a;}};
   // Mobile-friendly controls: no developer console required; no final issue action.
   const mobileControls=()=>{
     if(document.getElementById('imed-mobile-controls-v240'))return;
     const panel=document.createElement('div');panel.id='imed-mobile-controls-v240';
     panel.style.cssText='position:fixed;bottom:12px;right:12px;z-index:2147483647;background:#172338;color:white;padding:10px;border-radius:10px;box-shadow:0 2px 14px #0008;max-width:230px;font:13px sans-serif;direction:rtl';
-    const title=document.createElement('div');title.textContent='IMED v2.40 — آزمایشی';panel.append(title);
+    const title=document.createElement('div');title.textContent='IMED v2.41 — دسته‌ای آزمایشی';panel.append(title);
     const output=document.createElement('div');output.style.cssText='margin:6px 0;max-height:90px;overflow:auto;white-space:pre-wrap';output.textContent='بدون صدور نهایی';panel.append(output);
     const action=(label,fn)=>{const b=document.createElement('button');b.textContent=label;b.type='button';b.style.cssText='margin:3px;padding:6px;border-radius:6px';b.onclick=()=>{try{const value=fn();output.textContent=typeof value==='string'?value:JSON.stringify(value).slice(0,300)}catch(e){output.textContent='خطا: '+e.message;console.error(e)}};panel.append(b)};
     action('وضعیت',()=>IMED.status());
+    action('شروع دسته‌ای',()=>IMED.batchStart());
+    action('توقف دسته‌ای',()=>IMED.batchStop());
+    action('وضعیت دسته‌ای',()=>IMED.batchStatus());
     action('فاکتورها',()=>{const q=IMED.queue();return 'فاکتورهای قابل بررسی: '+q.length+' | اولین اندیس: '+(q[0]?.index??'ندارد')});
     action('شروع فاکتور',()=>{const x=window.prompt('شماره اندیس فاکتور از IMED.queue()');if(x===null)return 'لغو شد';if(!/^\\d+$/.test(x.trim()))throw Error('اندیس نامعتبر');return IMED.load(Number(x))});
     action('ادامه',()=>IMED.resume());
     action('دریافت‌کننده',()=>IMED.receiverStep());
     document.body.append(panel);
+    batchSchedule();
   };
   const boot=()=>{
     const d=diagnose();
