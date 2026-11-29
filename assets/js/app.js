@@ -6,7 +6,7 @@ let cloudEnabled=false;
 const IDB_NAME='imedManagerSqliteStorage';
 const IDB_STORE='databaseFiles';
 let SQL=null, sqliteDB=null, saveQueue=Promise.resolve();
-const state={imed:[],sepidar:[],allocations:{},matchProposals:null,receiverMappings:{},virtualInventory:[],virtualInventoryMeta:{},currentDoc:'',importRows:[],importHeaders:[],importName:'',importMode:'imed',importRaw:[],importSources:{},preview:[]};
+const state={imed:[],sepidar:[],allocations:{},matchProposals:null,receiverMappings:{},virtualInventory:[],virtualInventoryMeta:{},confirmedStockEvents:[],currentDoc:'',importRows:[],importHeaders:[],importName:'',importMode:'imed',importRaw:[],importSources:{},preview:[]};
 const $=id=>document.getElementById(id);
 const faNum=n=>Number(n||0).toLocaleString('fa-IR');
 const latin=s=>String(s??'').replace(/[۰-۹]/g,d=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d));
@@ -79,12 +79,14 @@ const existingInvCols=new Set((db.exec('PRAGMA table_info(virtual_inventory)')[0
 for(const col of invCols){const name=col.split(' ')[0];if(!existingInvCols.has(name))db.exec('ALTER TABLE virtual_inventory ADD COLUMN '+col)}
 db.exec(`CREATE INDEX IF NOT EXISTS idx_virtual_inventory_irc ON virtual_inventory(irc);
 CREATE INDEX IF NOT EXISTS idx_virtual_inventory_id ON virtual_inventory(inventory_id);
+CREATE TABLE IF NOT EXISTS confirmed_stock_events (id TEXT PRIMARY KEY, receipt_no TEXT NOT NULL, invoice_no TEXT NOT NULL, invoice_date TEXT NOT NULL, inventory_id TEXT NOT NULL, irc TEXT NOT NULL, quantity REAL NOT NULL, recorded_at TEXT NOT NULL, reflected_at TEXT, raw_json TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_confirmed_stock_inventory ON confirmed_stock_events(inventory_id,irc);
 CREATE TABLE IF NOT EXISTS inventory_sync_log (id TEXT PRIMARY KEY, fetched_at TEXT, source_url TEXT, page_title TEXT, row_count INTEGER, raw_json TEXT NOT NULL);
-INSERT OR REPLACE INTO app_meta(key,value) VALUES('schema_version','3');
+INSERT OR REPLACE INTO app_meta(key,value) VALUES('schema_version','4');
 `)}
 function runPrepared(db,sql,values){const st=db.prepare(sql);try{st.run(values)}finally{st.free()}}
 function jsonRows(db,table){const r=db.exec(`SELECT raw_json FROM ${table} ORDER BY rowid`);if(!r.length)return[];return r[0].values.map(row=>JSON.parse(row[0]))}
-function loadStateFromSQLite(db){createSchema(db);state.imed=jsonRows(db,'imed_distributions');state.sepidar=jsonRows(db,'sepidar_rows');state.virtualInventory=jsonRows(db,'virtual_inventory');state.allocations={};const r=db.exec('SELECT distribution_id, raw_json FROM allocations ORDER BY rowid');if(r.length){for(const row of r[0].values){const did=row[0];if(!state.allocations[did])state.allocations[did]=[];state.allocations[did].push(JSON.parse(row[1]))}}const m=db.exec("SELECT value FROM app_meta WHERE key='virtual_inventory_meta'");state.virtualInventoryMeta=m.length&&m[0].values.length?JSON.parse(m[0].values[0][0]):{};const im=db.exec("SELECT value FROM app_meta WHERE key='import_sources'");state.importSources=im.length&&im[0].values.length?JSON.parse(im[0].values[0][0]):{};const cd=db.exec("SELECT value FROM app_meta WHERE key='current_doc'");state.currentDoc=cd.length&&cd[0].values.length?String(cd[0].values[0][0]):'';const mp=db.exec("SELECT value FROM app_meta WHERE key='match_proposals'");state.matchProposals=mp.length&&mp[0].values.length?JSON.parse(mp[0].values[0][0]):null;const rc=db.exec("SELECT value FROM app_meta WHERE key='receiver_mappings'");state.receiverMappings=rc.length&&rc[0].values.length?JSON.parse(rc[0].values[0][0]):{} }
+function loadStateFromSQLite(db){createSchema(db);state.imed=jsonRows(db,'imed_distributions');state.sepidar=jsonRows(db,'sepidar_rows');state.virtualInventory=jsonRows(db,'virtual_inventory');state.confirmedStockEvents=jsonRows(db,'confirmed_stock_events');state.allocations={};const r=db.exec('SELECT distribution_id, raw_json FROM allocations ORDER BY rowid');if(r.length){for(const row of r[0].values){const did=row[0];if(!state.allocations[did])state.allocations[did]=[];state.allocations[did].push(JSON.parse(row[1]))}}const m=db.exec("SELECT value FROM app_meta WHERE key='virtual_inventory_meta'");state.virtualInventoryMeta=m.length&&m[0].values.length?JSON.parse(m[0].values[0][0]):{};const im=db.exec("SELECT value FROM app_meta WHERE key='import_sources'");state.importSources=im.length&&im[0].values.length?JSON.parse(im[0].values[0][0]):{};const cd=db.exec("SELECT value FROM app_meta WHERE key='current_doc'");state.currentDoc=cd.length&&cd[0].values.length?String(cd[0].values[0][0]):'';const mp=db.exec("SELECT value FROM app_meta WHERE key='match_proposals'");state.matchProposals=mp.length&&mp[0].values.length?JSON.parse(mp[0].values[0][0]):null;const rc=db.exec("SELECT value FROM app_meta WHERE key='receiver_mappings'");state.receiverMappings=rc.length&&rc[0].values.length?JSON.parse(rc[0].values[0][0]):{} }
 function writeStateToSQLite(){if(!sqliteDB)throw new Error('SQLite database not initialized');const db=sqliteDB;db.exec('BEGIN');try{
  db.exec('DELETE FROM allocations; DELETE FROM sepidar_rows; DELETE FROM imed_distributions;');
  for(const d of state.imed){runPrepared(db,'INSERT INTO imed_distributions VALUES (?,?,?,?,?,?,?,?,?,?)',[String(d.id||id()),String(d.distributionNo||''),String(d.distributionDate||''),String(d.receiver||''),String(d.product||''),String(d.irc||''),num(d.quantity),String(d.supplier||''),String(d.distributionType||''),JSON.stringify(d)])}
@@ -92,6 +94,8 @@ function writeStateToSQLite(){if(!sqliteDB)throw new Error('SQLite database not 
  for(const [did,list] of Object.entries(state.allocations||{})){for(const a of list||[]){runPrepared(db,'INSERT INTO allocations VALUES (?,?,?,?,?,?,?,?)',[String(a.id||id()),String(did),String(a.sourceId||''),String(a.invoiceNo||''),String(a.invoiceDate||''),num(a.allocatedQty),num(a.unitPrice),JSON.stringify(a)])}}
  db.exec('DELETE FROM virtual_inventory;');
  for(const v of (state.virtualInventory||[])){runPrepared(db,`INSERT INTO virtual_inventory (id,inventory_id,irc,product,initial_qty,remaining_qty,entry_date,raw_json,main_group,sub_group,persian_name,persian_distinction,legal_company,manufacturer_country,main_supplier,model,distributed_qty,supplier_type,distribution_issuer,declaration,order_registration,batch_no,strategic_reserves,production_date,expiry_date) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,[String(v.id||id()),String(v.inventoryId||''),String(v.irc||''),String(v.product||v.persianName||''),num(v.initialQty),num(v.remainingQty),String(v.entryDate||''),JSON.stringify(v),String(v.mainGroup||''),String(v.subGroup||''),String(v.persianName||v.product||''),String(v.persianDistinction||''),String(v.legalCompany||''),String(v.manufacturerCountry||''),String(v.mainSupplier||''),String(v.model||''),num(v.distributedQty),String(v.supplierType||''),String(v.distributionIssuer||''),String(v.declaration||''),String(v.orderRegistration||''),String(v.batchNo||''),String(v.strategicReserves||''),String(v.productionDate||''),String(v.expiryDate||'')])}
+ db.exec('DELETE FROM confirmed_stock_events;');
+ for(const e of state.confirmedStockEvents||[]){runPrepared(db,'INSERT INTO confirmed_stock_events (id,receipt_no,invoice_no,invoice_date,inventory_id,irc,quantity,recorded_at,reflected_at,raw_json) VALUES (?,?,?,?,?,?,?,?,?,?)',[e.id,e.receiptNo,e.invoiceNo,e.invoiceDate,e.inventoryId,e.irc,num(e.quantity),e.recordedAt||'',e.reflectedAt||'',JSON.stringify(e)])}
  runPrepared(db,"INSERT OR REPLACE INTO app_meta(key,value) VALUES('virtual_inventory_meta',?)",[JSON.stringify(state.virtualInventoryMeta||{})]);
  runPrepared(db,"INSERT OR REPLACE INTO app_meta(key,value) VALUES('import_sources',?)",[JSON.stringify(state.importSources||{})]);
  runPrepared(db,"INSERT OR REPLACE INTO app_meta(key,value) VALUES('current_doc',?)",[String(state.currentDoc||'')]);
@@ -105,7 +109,7 @@ function cloudStatus(message){const el=$('cloudSyncStatus');if(el)el.textContent
 function cloudProgress(percent,detail){const el=$('cloudSyncStatus');if(el)el.innerHTML=progressMarkup('در حال انتقال اطلاعات به Cloudflare',percent,detail)}
 function cloudKey(){return localStorage.getItem(CLOUD_KEY_STORAGE)||''}
 async function cloudRequest(path,options={}){const key=cloudKey();if(!key)throw new Error('ابتدا کلید دسترسی Cloudflare را وارد و اتصال را برقرار کنید');const headers={...(options.headers||{}),Authorization:'Bearer '+key};if(options.body)headers['Content-Type']='application/json';const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),90000);try{const response=await fetch(CLOUD_API+path,{...options,headers,signal:controller.signal});let body={};try{body=await response.json()}catch(_){}if(!response.ok){const error=new Error(body.error||('خطای سرور: '+response.status));error.status=response.status;throw error}return body}catch(err){if(err.name==='AbortError')throw new Error('مهلت پاسخ سرور تمام شد؛ اتصال اینترنت را بررسی کنید و دوباره تلاش کنید');throw err}finally{clearTimeout(timer)}}
-function cloudSnapshot(){return{version:1,savedAt:new Date().toISOString(),imed:state.imed,sepidar:state.sepidar,allocations:state.allocations,virtualInventory:state.virtualInventory,virtualInventoryMeta:state.virtualInventoryMeta,currentDoc:state.currentDoc,importSources:state.importSources,matchProposals:state.matchProposals||null,receiverMappings:state.receiverMappings||{}}}
+function cloudSnapshot(){return{version:1,savedAt:new Date().toISOString(),imed:state.imed,sepidar:state.sepidar,allocations:state.allocations,virtualInventory:state.virtualInventory,virtualInventoryMeta:state.virtualInventoryMeta,confirmedStockEvents:state.confirmedStockEvents,currentDoc:state.currentDoc,importSources:state.importSources,matchProposals:state.matchProposals||null,receiverMappings:state.receiverMappings||{}}}
 async function cloudPushSnapshot(){
  if(!cloudEnabled)return;
  if(!state.imed.length&&!state.sepidar.length&&!state.virtualInventory.length&&!Object.keys(state.allocations||{}).length)throw new Error('اطلاعات محلی خالی است؛ برای جلوگیری از پاک‌شدن نسخه ابری، ارسال متوقف شد. ابتدا نسخه ابری را بازیابی کن.');
@@ -129,7 +133,7 @@ async function cloudPushSnapshot(){
  cloudStatus('انتقال کامل به Cloudflare D1 — '+faNum(result.parts)+' بخش — '+new Date().toLocaleString('fa-IR'));
  return result;
 }
-async function cloudApplySnapshot(data,{allowShrink=false}={}){if(!data||typeof data!=='object'||!Array.isArray(data.imed)||!Array.isArray(data.sepidar)||!Array.isArray(data.virtualInventory)||!data.allocations||typeof data.allocations!=='object')throw new Error('ساختار نسخه ابری ناقص است؛ اطلاعات فعلی تغییر نکرد.');const remote={imed:data.imed.length,sepidar:data.sepidar.length,inventory:data.virtualInventory.length};if(!remote.imed&&!remote.sepidar&&!remote.inventory&&!Object.keys(data.allocations).length)throw new Error('نسخه ابری خالی است؛ برای جلوگیری از حذف اطلاعات، بازیابی متوقف شد.');const local={imed:state.imed.length,sepidar:state.sepidar.length,inventory:state.virtualInventory.length};if(!allowShrink&&(remote.imed<local.imed||remote.sepidar<local.sepidar||remote.inventory<local.inventory))throw new Error('نسخه ابری از اطلاعات این دستگاه رکوردهای کمتری دارد؛ برای جلوگیری از حذف داده‌ها، همگام‌سازی خودکار متوقف شد.');state.imed=data.imed;state.sepidar=data.sepidar;state.allocations=data.allocations;state.virtualInventory=data.virtualInventory;state.virtualInventoryMeta=data.virtualInventoryMeta||{};state.currentDoc=String(data.currentDoc||'');state.importSources=data.importSources||{};state.matchProposals=data.matchProposals||state.matchProposals||null;state.receiverMappings=data.receiverMappings||state.receiverMappings||{};invalidateSepidarSearchIndex();writeStateToSQLite();await persistSQLiteToBrowser();refresh();if(state.currentDoc)openDoc(state.currentDoc)}
+async function cloudApplySnapshot(data,{allowShrink=false}={}){if(!data||typeof data!=='object'||!Array.isArray(data.imed)||!Array.isArray(data.sepidar)||!Array.isArray(data.virtualInventory)||!data.allocations||typeof data.allocations!=='object')throw new Error('ساختار نسخه ابری ناقص است؛ اطلاعات فعلی تغییر نکرد.');const remote={imed:data.imed.length,sepidar:data.sepidar.length,inventory:data.virtualInventory.length};if(!remote.imed&&!remote.sepidar&&!remote.inventory&&!Object.keys(data.allocations).length)throw new Error('نسخه ابری خالی است؛ برای جلوگیری از حذف اطلاعات، بازیابی متوقف شد.');const local={imed:state.imed.length,sepidar:state.sepidar.length,inventory:state.virtualInventory.length};if(!allowShrink&&(remote.imed<local.imed||remote.sepidar<local.sepidar||remote.inventory<local.inventory))throw new Error('نسخه ابری از اطلاعات این دستگاه رکوردهای کمتری دارد؛ برای جلوگیری از حذف داده‌ها، همگام‌سازی خودکار متوقف شد.');const mergedConfirmedEvents=mergeConfirmedReceiptEvents(state.confirmedStockEvents,data.confirmedStockEvents);state.imed=data.imed;state.sepidar=data.sepidar;state.allocations=data.allocations;state.virtualInventory=data.virtualInventory;state.virtualInventoryMeta=data.virtualInventoryMeta||{};state.confirmedStockEvents=mergedConfirmedEvents;state.currentDoc=String(data.currentDoc||'');state.importSources=data.importSources||{};state.matchProposals=data.matchProposals||state.matchProposals||null;state.receiverMappings=data.receiverMappings||state.receiverMappings||{};invalidateSepidarSearchIndex();writeStateToSQLite();await persistSQLiteToBrowser();refresh();if(state.currentDoc)openDoc(state.currentDoc)}
 async function cloudLoadOnStartup(){if(!cloudKey())return;cloudEnabled=false;try{await cloudRequest('/api/state');cloudStatus('اتصال Cloudflare برقرار است؛ همگام‌سازی خودکار غیرفعال است و اطلاعات محلی حفظ می‌شوند.')}catch(err){cloudStatus('اتصال Cloudflare برقرار نشد: '+err.message);console.error('Cloud startup connection failed',err)}}
 
 function persistCurrentDoc(){if(!sqliteDB)return Promise.resolve();saveQueue=saveQueue.then(async()=>{runPrepared(sqliteDB,"INSERT OR REPLACE INTO app_meta(key,value) VALUES('current_doc',?)",[String(state.currentDoc||'')]);await persistSQLiteToBrowser();if(cloudEnabled)await cloudPushSnapshot()}).catch(err=>{console.error(err);toast('ذخیره آخرین سند ناموفق بود: '+err.message)});return saveQueue}
@@ -186,7 +190,7 @@ function calculateImedInventoryValue(){
   collect(byIrc,irc,quantity,unit);
  }
  let stockTotal=0,stockPriced=0,missingStockPrice=0;
- const active=latestPositiveVirtualInventoryRows(state.virtualInventory);
+ const active=latestPositiveVirtualInventoryRows(effectiveVirtualInventory());
  for(const v of active){
   const quantity=num(v.remainingQty),inventoryId=String(v.inventoryId||'').trim();
   const direct=priceOf(v,num(v.initialQty)||quantity);
@@ -198,8 +202,8 @@ function calculateImedInventoryValue(){
  return {stockTotal,stockPriced,missingStockPrice,directImed:stockPriced,estimatedSepidar:0};
 }
 function calculateClearanceFinancials(){
- const active=latestPositiveVirtualInventoryRows(state.virtualInventory);
- const capacity=positiveInventoryByIrc(state.virtualInventory);
+ const active=latestPositiveVirtualInventoryRows(effectiveVirtualInventory());
+ const capacity=positiveInventoryByIrc(effectiveVirtualInventory());
  const available=new Map(capacity),usedSources=new Map();
  const imedRates=new Map(),sepRates=new Map();
  const add=(rates,irc,qty,price)=>{
@@ -243,8 +247,65 @@ function calculateClearanceFinancials(){
   queueValue:queuePriced?queueTotal:null,queueRows,queuePriced,queueQty,
   missingReceiver,overCapacity};
 }
+function mergeConfirmedReceiptEvents(local,remote){
+ const merged=new Map();
+ for(const e of [...(local||[]),...(Array.isArray(remote)?remote:[])]){
+  if(!e||!e.id)throw new Error('دفتر ثبت ابری شامل رکورد نامعتبر است.');
+  const earlier=merged.get(e.id);
+  if(earlier){
+   if(['receiptNo','invoiceNo','invoiceDate','irc','inventoryId','quantity'].some(k=>String(earlier[k])!==String(e[k])))throw new Error('تعارض شماره سند IMED در نسخه ابری؛ اطلاعات موجود تغییر نکرد.');
+   merged.set(e.id,{...earlier,reflectedAt:earlier.reflectedAt||e.reflectedAt||''});
+  }else merged.set(e.id,e);
+ }
+ return [...merged.values()];
+}
+function confirmedStockSummary(){return window.IMEDConfirmedStock.summarize(state.virtualInventory,state.confirmedStockEvents)}
+function effectiveVirtualInventory(){
+ const info=confirmedStockSummary();
+ return (state.virtualInventory||[]).map(v=>({...v,remainingQty:info.projected.has(window.IMEDConfirmedStock.key(v.irc,v.inventoryId))?info.projected.get(window.IMEDConfirmedStock.key(v.irc,v.inventoryId)):num(v.remainingQty)}));
+}
+function renderConfirmedStock(){
+ const info=confirmedStockSummary();
+ const set=(name,value)=>{if($(name))$(name).textContent=faNum(value)};
+ set('statOfficialStockQty',info.snapshotQty);
+ set('statReceiptDecrease',info.appliedDecrease);
+ set('statComputedStockQty',info.currentQty);
+ set('statConfirmedReceiptCount',info.confirmedDocuments);
+ if($('confirmedStockStatus'))$('confirmedStockStatus').textContent=
+  'مبنای رسمی: '+faNum(info.snapshotQty)+' عدد از آخرین Snapshot؛ کاهش اسناد تأییدشده پس از Snapshot: '+faNum(info.appliedDecrease)+
+  ' عدد؛ مانده محاسباتی: '+faNum(info.currentQty)+' عدد. مجموع تاریخی ثبت‌ها: '+faNum(info.confirmedQty)+
+  ' عدد در '+faNum(info.confirmedLines)+' ردیف.'+
+  (info.unmatchedPending?' هشدار: '+faNum(info.unmatchedPending)+' ثبت، InventoryID متناظر در Snapshot فعلی ندارند.':'')+
+  (info.overbooked?' هشدار: '+faNum(info.overbooked)+' عدد بیشتر از موجودی رسمی گزارش شده است.':'')+
+  ' موجودی محاسباتی جایگزین تأیید رسمی موجودی در سایت IMED نیست.';
+ if($('confirmedReceiptsTable')){
+  const events=(state.confirmedStockEvents||[]).slice(-8).reverse();
+  $('confirmedReceiptsTable').innerHTML=events.length?'<div class="table-wrap"><table><thead><tr><th>شماره سند IMED</th><th>فاکتور سپیدار</th><th>IRC</th><th>InventoryID</th><th>تعداد</th><th>وضعیت</th></tr></thead><tbody>'+
+    events.map(e=>'<tr><td>'+esc(e.receiptNo)+'</td><td>'+esc(e.invoiceNo)+' / '+esc(e.invoiceDate)+'</td><td class="mono">'+esc(e.irc)+'</td><td>'+esc(e.inventoryId)+'</td><td>'+faNum(e.quantity)+'</td><td>'+(e.reflectedAt?'لحاظ‌شده در Snapshot':'کسر محاسباتی')+'</td></tr>').join('')+'</tbody></table></div>':'<div class="smalltext">هنوز هیچ رسید تأییدشده‌ای ثبت نشده است.</div>';
+ }
+}
+if($('saveConfirmedReceipt'))$('saveConfirmedReceipt').onclick=async()=>{
+ try{
+  if(!$('confirmedReceiptVerified').checked)throw new Error('ابتدا تأیید کن که شماره سند را در آرشیو رسمی IMED دیده‌ای.');
+  const input={receiptNo:$('confirmedReceiptNo').value,invoiceNo:$('confirmedInvoiceNo').value,invoiceDate:$('confirmedInvoiceDate').value,irc:$('confirmedReceiptIrc').value,inventoryId:$('confirmedReceiptInventoryId').value,quantity:$('confirmedReceiptQuantity').value};
+  const receipt=window.IMEDConfirmedStock.prepare(input,state.virtualInventory,state.confirmedStockEvents);
+  state.confirmedStockEvents.push(receipt);
+  try{await saveQueue;writeStateToSQLite();await persistSQLiteToBrowser()}
+  catch(error){state.confirmedStockEvents=state.confirmedStockEvents.filter(e=>e.id!==receipt.id);console.error('Registration ledger persistence:',error);toast('ذخیره محلی رسید ناموفق بود؛ موجودی کم نشد.');return}
+  refresh();
+  if(cloudEnabled){try{await cloudPushSnapshot()}catch(error){cloudEnabled=false;console.error('Registration ledger cloud sync:',error);cloudStatus('دفتر رسید محلی ذخیره شده؛ همگام‌سازی ابری ناموفق: '+error.message)}}
+  $('confirmedReceiptVerified').checked=false;
+  $('confirmedReceiptNo').value='';
+  $('confirmedReceiptQuantity').value='';
+  toast('رسید ثبت شد؛ موجودی محاسباتی فقط یک بار کاهش یافت.');
+ }catch(err){console.warn('Confirmed stock receipt rejected:',err);toast('رسید ذخیره نشد: '+err.message)}
+};
+if($('exportConfirmedReceipts'))$('exportConfirmedReceipts').onclick=()=>{
+ downloadCSV([['شماره سند رسمی IMED','شماره فاکتور سپیدار','تاریخ فاکتور','IRC','InventoryID','تعداد','تاریخ ثبت','لحاظ‌شده در Snapshot'],...(state.confirmedStockEvents||[]).map(e=>[e.receiptNo,e.invoiceNo,e.invoiceDate,e.irc,e.inventoryId,e.quantity,e.recordedAt,e.reflectedAt||''])],'imed_confirmed_receipts.csv');
+};
 function refresh(){
- activePositiveIrcs=new Set(positiveInventoryByIrc(state.virtualInventory).keys());
+ activePositiveIrcs=new Set(positiveInventoryByIrc(effectiveVirtualInventory()).keys());
+ renderConfirmedStock();
  $('statDist').textContent=faNum(state.imed.length);$('statSep').textContent=faNum(state.sepidar.length);
  const full=state.imed.filter(d=>dashboardDocStatus(d)==='exact').length,pending=state.imed.filter(d=>needsManualReviewStatus(dashboardDocStatus(d))).length;
  $('statFull').textContent=faNum(full);$('statPending').textContent=faNum(pending);
@@ -608,7 +669,7 @@ async function calculateAllAutoMatches(){
    grams(x.s.product).forEach(g=>add(byGram,g,x));
  }
  const rows=[];
- const remainingCapacityByIrc=positiveInventoryByIrc(state.virtualInventory);
+ const remainingCapacityByIrc=positiveInventoryByIrc(effectiveVirtualInventory());
  // Declare the callback before the first progress event; otherwise the initial
  // matchProgress call hits the temporal dead zone for syncRemoteJob.
  let syncRemoteJob=async()=>{};
@@ -618,7 +679,7 @@ async function calculateAllAutoMatches(){
  // Pre-index virtual-inventory descriptors by IRC, so documents sharing an IRC
  // do not each rescan the entire inventory snapshot.
  const inventoryByIrc=new Map(),inventoryByToken=new Map();
- for(const v of latestPositiveVirtualInventoryRows(state.virtualInventory)){
+ for(const v of latestPositiveVirtualInventoryRows(effectiveVirtualInventory())){
   if(num(v.remainingQty)<=0)continue;
    const k=norm(v.irc);if(k){let a=inventoryByIrc.get(k);if(!a)inventoryByIrc.set(k,a=[]);a.push(v)}
    // Index inventory descriptors once; avoid rescanning the full virtual inventory
@@ -650,7 +711,7 @@ async function calculateAllAutoMatches(){
  const byInvoice=new Map();
  for(const x of sepidarIndex){const k=norm(x.s.invoiceNo);if(k){let a=byInvoice.get(k);if(!a)byInvoice.set(k,a=[]);a.push(x)}}
  const docs=state.imed.filter(d=>remainingCapacityByIrc.has(norm(d.irc))).sort((a,b)=>dateOrderValue(a.distributionDate)-dateOrderValue(b.distributionDate));
- const baseHash=await matchCacheHash({matcherVersion:5,imed:state.imed,sepidar:state.sepidar,virtualInventory:state.virtualInventory,allocations:state.allocations,references:MATCH_REFERENCE_ROWS});
+ const baseHash=await matchCacheHash({matcherVersion:6,imed:state.imed,sepidar:state.sepidar,virtualInventory:state.virtualInventory,confirmedStockEvents:state.confirmedStockEvents,allocations:state.allocations,references:MATCH_REFERENCE_ROWS});
  let remoteMatchJob=null,lastRemoteJobUpdate=0;
  if(cloudEnabled){
    try{
@@ -800,7 +861,7 @@ function allMatchInvoiceRows(x){
  const proposed=(x.planned||[]).map(p=>({...p,isExisting:false}));
  return [...saved,...proposed];
 }
-async function currentMatchBaseHash(){return matchCacheHash({matcherVersion:5,imed:state.imed,sepidar:state.sepidar,virtualInventory:state.virtualInventory,allocations:state.allocations,references:MATCH_REFERENCE_ROWS})}
+async function currentMatchBaseHash(){return matchCacheHash({matcherVersion:6,imed:state.imed,sepidar:state.sepidar,virtualInventory:state.virtualInventory,confirmedStockEvents:state.confirmedStockEvents,allocations:state.allocations,references:MATCH_REFERENCE_ROWS})}
 async function restoreSavedMatchProposals(){
  const saved=state.matchProposals;if(!saved||saved.version!==1||!Array.isArray(saved.rows))return null;
  const hash=await currentMatchBaseHash();if(saved.baseHash!==hash)return null;
@@ -872,7 +933,7 @@ let allMatchBusy=false;
 async function refreshAutoMatchButtonState(){
  const buttons=[$('runAllAutoMatches'),$('runAllAutoMatches2')].filter(Boolean);if(!buttons.length||!state.imed.length)return;
  try{
-  const baseHash=await matchCacheHash({matcherVersion:5,imed:state.imed,sepidar:state.sepidar,virtualInventory:state.virtualInventory,allocations:state.allocations,references:MATCH_REFERENCE_ROWS});
+  const baseHash=await matchCacheHash({matcherVersion:6,imed:state.imed,sepidar:state.sepidar,virtualInventory:state.virtualInventory,confirmedStockEvents:state.confirmedStockEvents,allocations:state.allocations,references:MATCH_REFERENCE_ROWS});
   const saved=await idbGet('matchCheckpoint:'+baseHash);
   if(cloudEnabled){
     try{
@@ -970,7 +1031,7 @@ async function downloadPositiveStockExcel(){
  try{
   downloadCenterMessage('در حال تهیه اکسل از Snapshot انبار با مانده مثبت و پیشنهادهای جدید…');
   await ensureAutoMatchesReady();
-  const active=latestPositiveVirtualInventoryRows(state.virtualInventory);
+  const active=latestPositiveVirtualInventoryRows(effectiveVirtualInventory());
   if(!active.length)throw Error('هیچ InventoryID با مانده مثبت در Snapshot فعلی پیدا نشد. ابتدا از IMED موجودی تازه دریافت کن.');
   if(!window.XLSX)await loadExternalScript(XLSX_JS_URL,'XLSX');
   if(!window.XLSX)throw Error('کتابخانه Excel بارگذاری نشد.');
@@ -985,7 +1046,7 @@ async function downloadPositiveStockExcel(){
    Customer:String(p.s?.customer||''),Product:String(p.s?.product||''),
    AllocatedCount:num(p.q),RialPrice:num(p.s?.unitPrice),
    AmountRial:num(p.q)*num(p.s?.unitPrice),
-   RemainingIRC:positiveInventoryByIrc(state.virtualInventory).get(norm(x.d.irc))||0,
+   RemainingIRC:positiveInventoryByIrc(effectiveVirtualInventory()).get(norm(x.d.irc))||0,
    ReviewStatus:'پیشنهاد تطبیق؛ پیش از ثبت تأیید شود'
   })));
   const book=XLSX.utils.book_new();
@@ -1122,7 +1183,7 @@ $('receiverCodingReview')?.addEventListener('click',async event=>{
 }catch(e){console.warn('Receiver Coding local cache unavailable',e)}})();
 function downloadText(text,name,type='text/plain;charset=utf-8'){const blob=new Blob([text],{type}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1500)}
 async function copyText(text){try{await navigator.clipboard.writeText(text);toast('کد در کلیپ‌بورد کپی شد')}catch(e){const ta=document.createElement('textarea');ta.value=text;document.body.appendChild(ta);ta.select();document.execCommand('copy');ta.remove();toast('کد کپی شد')}}
-function renderInventory(){const q=norm($('inventorySearch')?.value||'');const rows=(state.virtualInventory||[]).filter(v=>!q||norm(Object.values(v).join(' ')).includes(q));const meta=state.virtualInventoryMeta||{};if($('invRows'))$('invRows').textContent=faNum(state.virtualInventory.length);if($('invQty'))$('invQty').textContent=faNum(state.virtualInventory.reduce((s,v)=>s+num(v.remainingQty),0));if($('invIRC'))$('invIRC').textContent=faNum(new Set(state.virtualInventory.map(v=>v.irc).filter(Boolean)).size);if($('invWhen'))$('invWhen').textContent=meta.fetchedAt?new Date(meta.fetchedAt).toLocaleString('fa-IR'):'—';if($('inventorySyncInfo'))$('inventorySyncInfo').textContent=meta.fetchedAt?`آخرین Snapshot: ${new Date(meta.fetchedAt).toLocaleString('fa-IR')} | ${meta.pageTitle||''} | ${meta.sourceUrl||''}`:'هنوز Snapshot از IMED وارد نشده است.';if($('inventorySyncBadge')){$('inventorySyncBadge').textContent=meta.fetchedAt?'دریافت‌شده از IMED':'هنوز همگام‌سازی نشده';$('inventorySyncBadge').className='tag '+(meta.fetchedAt?'good':'warn')};if(!$('inventoryTable'))return;const cols=[['inventoryId','کد انبار مجازی'],['entryDate','تاریخ ورود به انبار مجازی'],['irc','IRC'],['mainGroup','گروه اصلی'],['subGroup','گروه فرعی'],['persianName','نام فارسی کامل کالا'],['persianDistinction','وجه افتراق فارسی'],['legalCompany','کمپانی قانونی'],['manufacturerCountry','کشور سازنده اصلی'],['mainSupplier','شرکت تامین کننده اصلی'],['model','مدل'],['distributedQty','تعداد توزیع'],['initialQty','تعداد کل موجودی اولیه'],['remainingQty','تعداد باقیمانده در انبار مجازی'],['supplierType','نوع تامین کننده'],['distributionIssuer','صادر کننده سند توزیع'],['declaration','اظهار'],['orderRegistration','ثبت سفارش'],['batchNo','شماره سری ساخت / بچ'],['strategicReserves','ذخایر استراتژیک'],['productionDate','تاریخ تولید'],['expiryDate','تاریخ انقضاء']];$('inventoryTable').innerHTML=rows.length?`<div class="table-wrap"><table><thead><tr>${cols.map(c=>`<th>${c[1]}</th>`).join('')}</tr></thead><tbody>${rows.slice(0,1000).map(v=>`<tr>${cols.map(([k])=>`<td>${esc((v[k]??(k==='persianName'?v.product:''))||'—')}</td>`).join('')}</tr>`).join('')}</tbody></table></div><div class="smalltext" style="margin-top:8px">نمایش ${faNum(Math.min(rows.length,1000))} ردیف از ${faNum(rows.length)} ردیف فیلترشده؛ جدول شامل تمام ۲۲ ستون فایل IMED است.</div>`:'<div class="empty">هنوز موجودی مجازی از IMED وارد نشده یا نتیجه‌ای با این جست‌وجو وجود ندارد.</div>'}
+function renderInventory(){const q=norm($('inventorySearch')?.value||'');const stockInfo=confirmedStockSummary();const rows=(state.virtualInventory||[]).map(v=>({...v,officialRemainingQty:v.remainingQty,remainingQty:stockInfo.projected.has(window.IMEDConfirmedStock.key(v.irc,v.inventoryId))?stockInfo.projected.get(window.IMEDConfirmedStock.key(v.irc,v.inventoryId)):num(v.remainingQty),receiptReduction:num(v.remainingQty)-(stockInfo.projected.get(window.IMEDConfirmedStock.key(v.irc,v.inventoryId))??num(v.remainingQty))})).filter(v=>!q||norm(Object.values(v).join(' ')).includes(q));const meta=state.virtualInventoryMeta||{};if($('invRows'))$('invRows').textContent=faNum(state.virtualInventory.length);if($('invQty'))$('invQty').textContent=faNum(stockInfo.currentQty);if($('invIRC'))$('invIRC').textContent=faNum(new Set(state.virtualInventory.map(v=>v.irc).filter(Boolean)).size);if($('invWhen'))$('invWhen').textContent=meta.fetchedAt?new Date(meta.fetchedAt).toLocaleString('fa-IR'):'—';if($('inventorySyncInfo'))$('inventorySyncInfo').textContent=meta.fetchedAt?`آخرین Snapshot: ${new Date(meta.fetchedAt).toLocaleString('fa-IR')} | ${meta.pageTitle||''} | ${meta.sourceUrl||''}`:'هنوز Snapshot از IMED وارد نشده است.';if($('inventorySyncBadge')){$('inventorySyncBadge').textContent=meta.fetchedAt?'دریافت‌شده از IMED':'هنوز همگام‌سازی نشده';$('inventorySyncBadge').className='tag '+(meta.fetchedAt?'good':'warn')};if(!$('inventoryTable'))return;const cols=[['inventoryId','کد انبار مجازی'],['entryDate','تاریخ ورود به انبار مجازی'],['irc','IRC'],['mainGroup','گروه اصلی'],['subGroup','گروه فرعی'],['persianName','نام فارسی کامل کالا'],['persianDistinction','وجه افتراق فارسی'],['legalCompany','کمپانی قانونی'],['manufacturerCountry','کشور سازنده اصلی'],['mainSupplier','شرکت تامین کننده اصلی'],['model','مدل'],['distributedQty','تعداد توزیع'],['initialQty','تعداد کل موجودی اولیه'],['remainingQty','مانده محاسباتی پس از ثبت'],['officialRemainingQty','مانده رسمی IMED'],['receiptReduction','کاهش ثبت‌شده پس از Snapshot'],['supplierType','نوع تامین کننده'],['distributionIssuer','صادر کننده سند توزیع'],['declaration','اظهار'],['orderRegistration','ثبت سفارش'],['batchNo','شماره سری ساخت / بچ'],['strategicReserves','ذخایر استراتژیک'],['productionDate','تاریخ تولید'],['expiryDate','تاریخ انقضاء']];$('inventoryTable').innerHTML=rows.length?`<div class="table-wrap"><table><thead><tr>${cols.map(c=>`<th>${c[1]}</th>`).join('')}</tr></thead><tbody>${rows.slice(0,1000).map(v=>`<tr>${cols.map(([k])=>`<td>${esc((v[k]??(k==='persianName'?v.product:''))===''?'—':(v[k]??(k==='persianName'?v.product:'')))}</td>`).join('')}</tr>`).join('')}</tbody></table></div><div class="smalltext" style="margin-top:8px">نمایش ${faNum(Math.min(rows.length,1000))} ردیف از ${faNum(rows.length)} ردیف فیلترشده؛ جدول شامل تمام ۲۲ ستون فایل IMED است.</div>`:'<div class="empty">هنوز موجودی مجازی از IMED وارد نشده یا نتیجه‌ای با این جست‌وجو وجود ندارد.</div>'}
 $('inventoryBridgeCode').value=buildInventoryBridgeSource();
 $('downloadInventoryBridge').onclick=()=>downloadText(buildInventoryBridgeSource(),'IMED_Virtual_Inventory_Sync.js','text/javascript;charset=utf-8');
 $('copyInventoryBridge').onclick=()=>copyText(buildInventoryBridgeSource());
@@ -1172,10 +1233,16 @@ $('inventorySnapshotInput').onchange=async e=>{
      return{id:id(),inventoryId:String(r.inventoryId??r.InventoryID??r.inventory_id??r['کد انبار مجازی']??'').trim(),entryDate:String(r.entryDate??r.date??r['تاریخ ورود به انبار مجازی']??r['تاریخ ورود']??''),irc:latin(r.irc??r.IRC??'').replace(/\D/g,''),mainGroup:String(r.mainGroup??r['گروه اصلی']??''),subGroup:String(r.subGroup??r['گروه فرعی']??''),persianName:String(r.persianName??r.product??r.productName??r.name??r['نام فارسی کالا']??r['نام کالا']??''),product:String(r.persianName??r.product??r.productName??r.name??r['نام فارسی کالا']??r['نام کالا']??''),persianDistinction:String(r.persianDistinction??r['وجه افتراق فارسی']??''),legalCompany:String(r.legalCompany??r['کمپانی قانونی']??''),manufacturerCountry:String(r.manufacturerCountry??r['کشور سازنده اصلی']??''),mainSupplier:String(r.mainSupplier??r['شرکت تامین کننده اصلی']??''),model:String(r.model??r['مدل']??''),distributedQty:r.distributedQty==null?num(r['تعداد توزیع']):num(r.distributedQty),initialQty:r.initialQty==null?num(r['تعداد کل موجودی اولیه']):num(r.initialQty),remainingQty:rv==null||String(rv).trim()===''?NaN:num(rv),supplierType:String(r.supplierType??r['نوع تامین کننده']??''),distributionIssuer:String(r.distributionIssuer??r['صادر کننده سند توزیع']??''),declaration:String(r.declaration??r['اظهار']??''),orderRegistration:String(r.orderRegistration??r['ثبت سفارش']??''),batchNo:String(r.batchNo??r['شماره سری ساخت / بچ']??r['شماره سری ساخت']??''),strategicReserves:String(r.strategicReserves??r['ذخایر استراتژیک']??''),productionDate:String(r.productionDate??r['تاریخ تولید']??''),expiryDate:String(r.expiryDate??r['تاریخ انقضاء']??r['تاریخ انقضا']??''),imedUnitPrice:r.imedUnitPrice??r.imedInvoiceUnitPrice??r.invoiceUnitPriceRial??r.unitPriceRial??r['فی ریالی']??r['قیمت واحد ریالی']??null,imedTotalAmount:r.imedTotalAmount??r.imedInvoiceTotalRial??r.invoiceTotalRial??null};
    }).filter(r=>r.inventoryId&&r.irc&&Number.isFinite(r.remainingQty));
    if(!cleaned.length)throw Error('ردیف معتبری با InventoryID، IRC و موجودی باقیمانده پیدا نشد؛ عنوان ستون‌ها و فایل را بررسی کن');
+   const oldInventoryForReconcile=state.virtualInventory.slice();
    if($('mergeInventorySnapshots').checked){
      const m=new Map(state.virtualInventory.map(v=>[String(v.inventoryId),v]));
      cleaned.forEach(v=>m.set(String(v.inventoryId),v));state.virtualInventory=[...m.values()];
    }else state.virtualInventory=cleaned;
+   const candidates=window.IMEDConfirmedStock.reconcileCandidates(oldInventoryForReconcile,state.virtualInventory,state.confirmedStockEvents);
+   if(candidates.length&&confirm('در Snapshot تازه، کاهش متناظر با '+faNum(candidates.length)+' ردیف ثبت‌شده دیده می‌شود. آیا تأیید می‌کنی که این کاهش در موجودی رسمی IMED لحاظ شده تا دوباره کم نشود؟')){
+    const ids=new Set(candidates),when=new Date().toISOString();
+    state.confirmedStockEvents=state.confirmedStockEvents.map(e=>ids.has(e.id)?{...e,reflectedAt:when}:e);
+   }
    state.virtualInventoryMeta={fetchedAt:meta.fetchedAt||new Date().toISOString(),sourceUrl:meta.sourceUrl||'',pageTitle:meta.pageTitle||f.name,rowCount:state.virtualInventory.length,mergedPages:$('mergeInventorySnapshots').checked?(num(state.virtualInventoryMeta?.mergedPages)||1)+1:1};
    await save();renderInventory();toast(`${faNum(cleaned.length)} ردیف انبار مجازی IMED از فایل وارد شد`);
  }catch(err){console.error(err);toast('آپلود انبار مجازی ناموفق: '+err.message)}
@@ -1251,7 +1318,7 @@ function loadXmlDoc(docId){
 $('xmlDocSelect').addEventListener('change',e=>loadXmlDoc(e.target.value));
 $('saveXmlHeader').onclick=()=>{const d=state.imed.find(x=>x.id===$('xmlDocSelect').value);if(!d)return toast('سند توزیع را انتخاب کن');d.typeId=$('xmlTypeId').value.trim();d.receiverCode=$('xmlReceiverCode').value.trim();save();renderXmlRows();toast('مشخصات گیرنده ذخیره شد')};
 function autoSaveXmlHeader(){const d=state.imed.find(x=>x.id===$('xmlDocSelect').value);if(!d)return;d.typeId=$('xmlTypeId').value.trim();d.receiverCode=$('xmlReceiverCode').value.trim();save()}$('xmlTypeId').addEventListener('change',autoSaveXmlHeader);$('xmlReceiverCode').addEventListener('change',autoSaveXmlHeader);
-function stockCandidates(d,a){const irc=norm(d.irc||a.irc||'');return latestPositiveVirtualInventoryRows(state.virtualInventory).filter(v=>norm(v.irc)===irc)}
+function stockCandidates(d,a){const irc=norm(d.irc||a.irc||'');return latestPositiveVirtualInventoryRows(effectiveVirtualInventory()).filter(v=>norm(v.irc)===irc)}
 function resolveStock(d,a,used={}){const c=stockCandidates(d,a);const ok=v=>num(v.remainingQty)-num(used[v.inventoryId]||0)>=num(a.allocatedQty);if(a.inventoryId){const v=c.find(x=>String(x.inventoryId)===String(a.inventoryId));if(v&&ok(v))return{row:v,reason:'انتخاب‌شده'};return{row:null,reason:'InventoryID انتخاب‌شده موجودی کافی ندارد یا در Snapshot نیست'}}const eligible=c.filter(ok);const exact=eligible.filter(v=>Math.abs(num(v.remainingQty)-num(used[v.inventoryId]||0)-num(a.allocatedQty))<0.00001);if(exact.length===1)return{row:exact[0],reason:'تطبیق یکتای مقدار با باقیمانده'};if(exact.length>1)return{row:null,reason:'چند InventoryID با باقیمانده برابر پیدا شد؛ انتخاب دستی لازم است'};if(eligible.length===1)return{row:eligible[0],reason:'تنها InventoryID دارای موجودی کافی'};if(!eligible.length)return{row:null,reason:c.length?'موجودی باقیمانده کافی نیست':'IRC در Snapshot انبار پیدا نشد'};const sorted=eligible.slice().sort((a,b)=>(num(a.remainingQty)-num(used[a.inventoryId]||0))-(num(b.remainingQty)-num(used[b.inventoryId]||0))||String(a.inventoryId).localeCompare(String(b.inventoryId)));return{row:sorted[0],reason:'کمترین مانده کافی برای همان IRC؛ از Snapshot موجودی'}}
 function quotaAllocationsFor(d){
  const saved=allocationsFor(d.id);
@@ -1277,7 +1344,7 @@ function renderXmlRows(){
  validateXmlDoc(d,false)
 }
 function makeQuotaRows(d,checkXmlTotal=true,forForm=false,sharedInventoryUsed=null){let used=sharedInventoryUsed||{},rows=[],errors=[],skipped=[];if(!d)return{rows,errors:['سندی انتخاب نشده است'],total:0,skipped};
- const inventoryIrc=norm(d.irc),inventoryCapacity=num(positiveInventoryByIrc(state.virtualInventory).get(inventoryIrc));
+ const inventoryIrc=norm(d.irc),inventoryCapacity=num(positiveInventoryByIrc(effectiveVirtualInventory()).get(inventoryIrc));
  if(inventoryCapacity<=0)return{rows,errors:['این IRC موجودی مجازی با مانده مثبت ندارد؛ در اولویت فعلی ثبت نیست.'],total:0,skipped};
  const docAllocations=quotaAllocationsFor(d);
  const formIrcKey='irc:'+inventoryIrc;
@@ -1310,7 +1377,7 @@ let scriptDocSearchPage=1;
 async function refreshScriptDocs(){
  const el=$('scriptDocSelect');if(!el)return;
  const prev=el.value||'';
- el.innerHTML='<option value="">انتخاب سند</option>'+state.imed.filter(d=>positiveInventoryByIrc(state.virtualInventory).has(norm(d.irc))).map(d=>`<option value="${esc(d.id)}">${esc(d.distributionNo)} — ${esc(d.product)}</option>`).join('');
+ el.innerHTML='<option value="">انتخاب سند</option>'+state.imed.filter(d=>positiveInventoryByIrc(effectiveVirtualInventory()).has(norm(d.irc))).map(d=>`<option value="${esc(d.id)}">${esc(d.distributionNo)} — ${esc(d.product)}</option>`).join('');
  if(state.imed.some(d=>d.id===prev))el.value=prev;
  try{
   await ensureAutoMatchesReady();
@@ -1497,7 +1564,7 @@ function openImedBridgeTab(d,preopenedTab=null){
  const hash='#imed-manager-v1='+payload;
  if(hash.length>110000){if(preopenedTab&&!preopenedTab.closed)preopenedTab.close();toast('تعداد ردیف‌ها زیاد است؛ از دانلود اسکریپت و اجرای دستی استفاده کن.');return false}
  const tab=preopenedTab&&!preopenedTab.closed?preopenedTab:window.open(IMED_DISTRIBUTION_FORM_URL+hash,'_blank');
- if(preopenedTab&&!preopenedTab.closed)preopenedTab.location.replace(IMED_DISTRIBUTION_FORM_URL+hash);
+  if(preopenedTab&&!preopenedTab.closed)preopenedTab.location.replace(IMED_DISTRIBUTION_FORM_URL+hash);
  if(!tab){toast('صفحه IMED باز نشد؛ Pop-up را مجاز کن.');return false}
  toast('فاکتور به تب IMED فرستاده شد؛ اسکریپت IMED Manager Bridge را نصب و دکمه اجرای کمک‌فرم را بزن.');
  return true;
@@ -1515,12 +1582,12 @@ $('sendSelectedMatchedDocToImed')?.addEventListener('click',async()=>{
  await refreshSingleFormScript();
  const code=$('formScriptCode').value;
  if(!code||code.startsWith('برای این سند هیچ')){tab.close();return toast('برای این سند اسکریپت معتبر آماده نشد؛ وضعیت آماده‌سازی را بررسی کن.')}
- openImedBridgeTab(doc,tab);
+   openImedBridgeTab(doc,tab);
 });
 async function buildAllDocumentsBatchScript(){
  await ensureAutoMatchesReady();
  const jobs=[],diagnostics=[],fieldCounts={};
- const inScope=positiveInventoryByIrc(state.virtualInventory),usedByIrc={};
+ const inScope=positiveInventoryByIrc(effectiveVirtualInventory()),usedByIrc={};
  for(const d of state.imed.filter(d=>inScope.has(norm(d.irc)))){
   const match=allAutoRows.find(x=>String(x.d?.id)===String(d.id));
   const v=makeQuotaRows(d,false,true,usedByIrc);
@@ -1566,7 +1633,7 @@ function toCSV(rows){return '\ufeff'+rows.map(r=>r.map(x=>'"'+String(x??'').repl
 function downloadCSV(rows,name){let blob=new Blob([toCSV(rows)],{type:'text/csv;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();URL.revokeObjectURL(url)}
 $('exportDist').onclick=()=>downloadCSV([['شماره سند','تاریخ','دریافت‌کننده','کالا','IRC','تعداد','تأمین‌کننده','نوع توزیع','فی ریالی IMED','مبلغ منبع IMED','مبلغ قابل محاسبه (ریال)','اختلاف مبلغ','وضعیت'],...state.imed.map(d=>[d.distributionNo,d.distributionDate,d.receiver,d.product,d.irc,d.quantity,d.supplier,d.distributionType,d.imedUnitPrice??'',d.imedTotalAmount??'',imedLineTotal(d)??'',priceMismatch(d.quantity,d.imedUnitPrice,d.imedTotalAmount)?'اختلاف':'',dashboardDocStatus(d)])],'imed_distributions.csv');
 $('exportSep').onclick=()=>downloadCSV([['شماره فاکتور','تاریخ','مشتری','نام فارسی کامل کالا','IRC','مقدار اصلی','فی ریالی سپیدار','مبلغ ردیف (ریال)','اختلاف مبلغ'],...state.sepidar.map(s=>[s.invoiceNo,s.invoiceDate,s.customer,s.product,s.irc,s.quantity,s.unitPrice,sepidarLineTotal(s)??'',priceMismatch(s.quantity,s.unitPrice,s.totalAmount)?'اختلاف':''])],'sepidar_rows.csv');
-function backup(){let data={app:'سامانه توسعه سلامت میهن',version:2,exportedAt:new Date().toISOString(),imed:state.imed,sepidar:state.sepidar,allocations:state.allocations,virtualInventory:state.virtualInventory,virtualInventoryMeta:state.virtualInventoryMeta,matchProposals:state.matchProposals||null,importSources:state.importSources||{}};let b=new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),u=URL.createObjectURL(b),a=document.createElement('a');a.href=u;a.download='imed_manager_backup.json';a.click();URL.revokeObjectURL(u);toast('فایل پشتیبان آماده شد')}
+function backup(){let data={app:'سامانه توسعه سلامت میهن',version:3,exportedAt:new Date().toISOString(),imed:state.imed,sepidar:state.sepidar,allocations:state.allocations,virtualInventory:state.virtualInventory,virtualInventoryMeta:state.virtualInventoryMeta,matchProposals:state.matchProposals||null,importSources:state.importSources||{},confirmedStockEvents:state.confirmedStockEvents||[]};let b=new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),u=URL.createObjectURL(b),a=document.createElement('a');a.href=u;a.download='imed_manager_backup.json';a.click();URL.revokeObjectURL(u);toast('فایل پشتیبان آماده شد')}
 if($('exportBackup'))$('exportBackup').onclick=backup;$('exportBackup2').onclick=backup;
 $('exportSqlite').onclick=exportSQLiteFile;$('exportSqliteTop').onclick=exportSQLiteFile;
 $('restoreSqliteInput').onchange=async e=>{
@@ -1584,7 +1651,9 @@ $('restoreSqliteInput').onchange=async e=>{
    if(!tables.has(required))throw Error('فایل انتخاب‌شده پایگاه داده IMED Manager نیست؛ جدول '+required+' پیدا نشد.');
   }
   previousState=JSON.parse(JSON.stringify(state));
+  if(state.confirmedStockEvents.length&&!tables.has('confirmed_stock_events'))throw Error('نسخه SQLite انتخاب‌شده دفتر رسیدها ندارد؛ داده‌های فعلی حفظ شد.');
   loadStateFromSQLite(nextDB);
+  state.confirmedStockEvents=mergeConfirmedReceiptEvents(previousState.confirmedStockEvents,state.confirmedStockEvents);
   if(!Array.isArray(state.imed)||!Array.isArray(state.sepidar)||!Array.isArray(state.virtualInventory)||!state.allocations||typeof state.allocations!=='object')throw Error('ساختار داده‌های SQLite معتبر نیست');
   if(state.imed.some(x=>!x||typeof x!=='object')||state.sepidar.some(x=>!x||typeof x!=='object'))throw Error('رکورد نامعتبر در فایل SQLite وجود دارد');
   if(!state.currentDoc&&state.imed.length)state.currentDoc=state.imed[0].id;
@@ -1604,8 +1673,8 @@ $('restoreSqliteInput').onchange=async e=>{
   toast('بازکردن SQLite ناموفق بود: '+err.message);
  }finally{e.target.value=''}
 };
-$('restoreInput').onchange=async e=>{let f=e.target.files[0];if(!f)return;try{let x=JSON.parse(await f.text());if(!Array.isArray(x.imed)||!Array.isArray(x.sepidar))throw Error('ساختار فایل معتبر نیست');if(!confirm('اطلاعات فعلی با اطلاعات پشتیبان جایگزین شود؟'))return;state.imed=x.imed;state.sepidar=x.sepidar;invalidateSepidarSearchIndex();state.allocations=x.allocations||{};state.virtualInventory=x.virtualInventory||[];state.virtualInventoryMeta=x.virtualInventoryMeta||{};state.matchProposals=x.matchProposals||null;state.importSources=x.importSources||{};allAutoRows=[];await save();const restored=await restoreSavedMatchProposals();if(restored){allAutoRows=restored;refresh();toast('پشتیبان و '+faNum(restored.length)+' نتیجه تطبیق بازیابی شد؛ محاسبه مجدد لازم نیست')}else toast('پشتیبان بازیابی شد؛ نتایج تطبیق ذخیره‌شده‌ای در فایل وجود ندارد یا با داده‌ها سازگار نیست')}catch(err){toast('بازیابی ناموفق: '+err.message)}e.target.value=''};
-$('clearAll').onclick=()=>{if(confirm('تمام اسناد، ردیف‌های سپیدار و تخصیص‌های ذخیره‌شده در این مرورگر پاک شوند؟')){state.imed=[];state.sepidar=[];invalidateSepidarSearchIndex();state.allocations={};state.virtualInventory=[];state.virtualInventoryMeta={};save();$('docPanel').classList.add('hidden');toast('اطلاعات پایگاه داده پاک شد')}};
+$('restoreInput').onchange=async e=>{let f=e.target.files[0];if(!f)return;try{let x=JSON.parse(await f.text());if(!Array.isArray(x.imed)||!Array.isArray(x.sepidar))throw Error('ساختار فایل معتبر نیست');if(!confirm('اطلاعات فعلی با اطلاعات پشتیبان جایگزین شود؟'))return;const restoredReceipts=mergeConfirmedReceiptEvents(state.confirmedStockEvents,x.confirmedStockEvents);state.imed=x.imed;state.sepidar=x.sepidar;invalidateSepidarSearchIndex();state.allocations=x.allocations||{};state.virtualInventory=x.virtualInventory||[];state.virtualInventoryMeta=x.virtualInventoryMeta||{};state.matchProposals=x.matchProposals||null;state.confirmedStockEvents=restoredReceipts;state.importSources=x.importSources||{};allAutoRows=[];await save();const restored=await restoreSavedMatchProposals();if(restored){allAutoRows=restored;refresh();toast('پشتیبان و '+faNum(restored.length)+' نتیجه تطبیق بازیابی شد؛ محاسبه مجدد لازم نیست')}else toast('پشتیبان بازیابی شد؛ نتایج تطبیق ذخیره‌شده‌ای در فایل وجود ندارد یا با داده‌ها سازگار نیست')}catch(err){toast('بازیابی ناموفق: '+err.message)}e.target.value=''};
+$('clearAll').onclick=()=>{if(confirm('تمام داده‌ها شامل رسیدهای رسمی IMED و دفتر کسر موجودی حذف شوند؟ ابتدا نسخه پشتیبان بگیر.')){state.imed=[];state.sepidar=[];invalidateSepidarSearchIndex();state.allocations={};state.virtualInventory=[];state.virtualInventoryMeta={};state.confirmedStockEvents=[];save();$('docPanel').classList.add('hidden');toast('اطلاعات پایگاه داده پاک شد')}};
 $('cloudConnect').onclick=async()=>{const key=$('cloudApiKey').value.trim()||cloudKey();if(!key)return toast('کد اتصال خصوصی را وارد کن');const previous=cloudKey();localStorage.setItem(CLOUD_KEY_STORAGE,key);cloudEnabled=false;try{await cloudRequest('/api/state');$('cloudApiKey').value='';cloudStatus('اتصال Cloudflare تأیید شد؛ اطلاعات محلی و ابری بدون تغییر باقی می‌مانند.');toast('اتصال برقرار شد؛ Job سمت سرور آماده است.')}catch(err){if(previous)localStorage.setItem(CLOUD_KEY_STORAGE,previous);else localStorage.removeItem(CLOUD_KEY_STORAGE);cloudStatus('اتصال ناموفق: '+err.message);toast('اتصال ناموفق: '+err.message)}};
 $('cloudUploadLocal').onclick=async()=>{if(!cloudKey())return toast('ابتدا اتصال را برقرار کن');if(!state.imed.length&&!state.sepidar.length&&!state.virtualInventory.length&&!Object.keys(state.allocations||{}).length)return toast('اطلاعات محلی خالی است؛ برای جلوگیری از پاک‌شدن نسخه ابری، ارسال انجام نشد.');if(!confirm('ارسال اطلاعات این دستگاه و جایگزینی نسخه ابری؟ IMED: '+faNum(state.imed.length)+'، سپیدار: '+faNum(state.sepidar.length)+'، انبار: '+faNum(state.virtualInventory.length)))return;cloudEnabled=true;try{await cloudPushSnapshot();toast('اطلاعات در Cloudflare D1 ذخیره شد')}catch(err){cloudEnabled=false;toast('ارسال به ابر ناموفق بود: '+err.message)}};
 $('cloudDownload').onclick=async()=>{if(!cloudKey())return toast('ابتدا اتصال را برقرار کن');try{const remote=await cloudRequest('/api/state');const d=remote.data||{};const counts='IMED: '+faNum(d.imed?.length||0)+'، سپیدار: '+faNum(d.sepidar?.length||0)+'، انبار: '+faNum(d.virtualInventory?.length||0);if(!confirm('دریافت نسخه ابری ('+counts+') و جایگزینی اطلاعات این دستگاه؟'))return;await cloudApplySnapshot(d,{allowShrink:true});cloudEnabled=true;cloudStatus('همگام‌سازی ابری فعال است — '+(remote.updatedAt||''));toast('اطلاعات ابری بازیابی شد')}catch(err){cloudEnabled=false;toast('دریافت انجام نشد؛ اطلاعات فعلی حفظ شد: '+err.message)}};
