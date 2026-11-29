@@ -1489,19 +1489,20 @@ async function refreshSingleFormScript(){try{await ensureAutoMatchesReady();rend
 $('downloadFormScript').onclick=async()=>{await refreshSingleFormScript();const code=$('formScriptCode').value;if(!code||code.startsWith('برای این سند هیچ'))return toast('برای این سند ردیف قابل ارسال وجود ندارد');downloadText(code,`IMED_Form_Autofill_${$('scriptDocSelect').value}.js`,'text/javascript;charset=utf-8');toast('اسکریپت فرم IMED دانلود شد')};
 $('copyFormScript').onclick=async()=>{await refreshSingleFormScript();const code=$('formScriptCode').value;if(!code||code.startsWith('برای این سند هیچ'))return toast('برای این سند ردیف قابل ارسال وجود ندارد');copyText(code)};
 const IMED_DISTRIBUTION_FORM_URL='https://register.imed.ir/SaleDistribution/Dist/Dist_QuotaDistribution.aspx';
-function openImedBridgeTab(d){
+function openImedBridgeTab(d,preopenedTab=null){
  const v=makeQuotaRows(d,false,true);
  const rows=selectedScriptInvoice&&String(selectedScriptInvoice.docId)===String(d.id)?v.rows.filter(r=>String(r.InvoiceNo||'')===String(selectedScriptInvoice.invoiceNo||'')&&String(r.InvoiceDate||'')===String(selectedScriptInvoice.invoiceDate||'')):v.rows;
- if(!rows.length||v.errors.length){toast('داده فاکتور معتبر نیست؛ خطاهای آماده‌سازی را اصلاح کن.');return false}
+ if(!rows.length||v.errors.length){if(preopenedTab&&!preopenedTab.closed)preopenedTab.close();toast('داده فاکتور معتبر نیست؛ خطاهای آماده‌سازی را اصلاح کن.');return false}
  const payload=encodeURIComponent(JSON.stringify(rows));
  const hash='#imed-manager-v1='+payload;
- if(hash.length>110000){toast('تعداد ردیف‌ها زیاد است؛ از دانلود اسکریپت و اجرای دستی استفاده کن.');return false}
- const tab=window.open(IMED_DISTRIBUTION_FORM_URL+hash,'_blank');
+ if(hash.length>110000){if(preopenedTab&&!preopenedTab.closed)preopenedTab.close();toast('تعداد ردیف‌ها زیاد است؛ از دانلود اسکریپت و اجرای دستی استفاده کن.');return false}
+ const tab=preopenedTab&&!preopenedTab.closed?preopenedTab:window.open(IMED_DISTRIBUTION_FORM_URL+hash,'_blank');
+ if(preopenedTab&&!preopenedTab.closed)preopenedTab.location.replace(IMED_DISTRIBUTION_FORM_URL+hash);
  if(!tab){toast('صفحه IMED باز نشد؛ Pop-up را مجاز کن.');return false}
  toast('فاکتور به تب IMED فرستاده شد؛ اسکریپت IMED Manager Bridge را نصب و دکمه اجرای کمک‌فرم را بزن.');
  return true;
 }
-$('sendToImed').onclick=async()=>{await refreshSingleFormScript();const d=state.imed.find(x=>x.id===$('scriptDocSelect').value);if(!d)return toast('سند انتخاب نشده');openImedBridgeTab(d)};
+$('sendToImed').onclick=async()=>{const preopenedTab=window.open('about:blank','_blank');if(!preopenedTab)return toast('Firefox/Browser popup blocked; allow pop-ups for IMED Manager.');try{await refreshSingleFormScript();const d=state.imed.find(x=>x.id===$('scriptDocSelect').value);if(!d){preopenedTab.close();return toast('سند انتخاب نشده');}openImedBridgeTab(d,preopenedTab)}catch(err){preopenedTab.close();console.error(err);toast('IMED bridge failed: '+err.message)}};
 $('scriptDocSelect').addEventListener('change',refreshSingleFormScript);
 $('allMatchPagination')?.addEventListener('click',e=>{const b=e.target.closest('[data-match-page]');if(!b)return;allMatchPage=Number(b.dataset.matchPage)||1;renderAllAutoMatches()});
 $('allMatchTable')?.addEventListener('change',e=>{const c=e.target.closest('[data-select-imed-doc]');if(!c)return;const id=String(c.dataset.selectImedDoc);if(c.checked)selectedAllMatchDocIds.add(id);else selectedAllMatchDocIds.delete(id);const status=$('allMatchSelectionStatus');if(status)status.textContent=faNum(selectedAllMatchDocIds.size)+' سند انتخاب شده است.';const send=$('sendSelectedMatchedDocToImed');if(send)send.disabled=selectedAllMatchDocIds.size!==1});
@@ -1514,7 +1515,7 @@ $('sendSelectedMatchedDocToImed')?.addEventListener('click',async()=>{
  await refreshSingleFormScript();
  const code=$('formScriptCode').value;
  if(!code||code.startsWith('برای این سند هیچ')){tab.close();return toast('برای این سند اسکریپت معتبر آماده نشد؛ وضعیت آماده‌سازی را بررسی کن.')}
- tab.close();openImedBridgeTab(doc);
+ openImedBridgeTab(doc,tab);
 });
 async function buildAllDocumentsBatchScript(){
  await ensureAutoMatchesReady();
