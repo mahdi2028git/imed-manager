@@ -84,10 +84,10 @@ assert.match(userscript, /مرحله ۲ به‌صورت خودکار انجام 
 assert.match(userscript, /ثبت نهایی همچنان فقط با کلیک دستی خودت انجام می‌شود/);
 
 // Canonical release version, app shell, and cache-busting versions stay aligned.
-assert.equal(version.trim(), "0.33.0", "VERSION must be the canonical release version");
-assert.match(html, /نسخه ۰\.۳۳\.۰/);
-assert.match(html, /styles\.css\?v=0\.33\.0/);
-assert.match(html, /app\.js\?v=0\.33\.1/);
+assert.equal(version.trim(), "0.34.1", "VERSION must be the canonical release version");
+assert.match(html, /نسخه ۰\.۳۴\.۱/);
+assert.match(html, /styles\.css\?v=0\.34\.1/);
+assert.match(html, /app\.js\?v=0\.34\.1/);
 
 // Financial fields are optional, separate across source systems, and totals are shown for review.
 assert.match(app, /imedUnitPrice/);
@@ -105,7 +105,7 @@ assert.match(app, /if\(num\(v\.remainingQty\)<=0\)continue/, "zero-balance stock
 assert.match(app, /if\(left>0&&stockRemaining>0\)/, "no proposals may be calculated for a depleted IRC");
 assert.match(app, /Math\.min\(left,c\.free,stockRemaining\)/, "new proposals must not exceed remaining inventory");
 assert.match(app, /if\(x\.irc&&x\.irc!==di\)continue/, "different explicit IRCs cannot be treated as the same item");
-assert.match(app, /matcherVersion:5/, "stock-rule changes must invalidate old matching results");
+assert.match(app, /matcherVersion:6/, "stock-rule changes must invalidate old matching results");
 assert.match(app, /status==='out-of-scope'/, "historical zero-stock documents must remain visible but out of scope");
 assert.match(app, /const excludedDocs=state\.imed\.length-allAutoRows\.length/);
 
@@ -133,7 +133,7 @@ assert.equal(balances.size, 2);
 
 // Stock scope must also block direct XML and form-script paths, not only the matcher.
 const quotaHotfix = app.slice(app.indexOf("function makeQuotaRows"), app.indexOf("function xmlEsc"));
-assert.match(quotaHotfix, /positiveInventoryByIrc\(state\.virtualInventory\)/);
+assert.match(quotaHotfix, /positiveInventoryByIrc\(effectiveVirtualInventory\(\)\)/);
 assert.match(quotaHotfix, /inventoryCapacity<=0/);
 assert.match(quotaHotfix, /if\(forForm&&requestedForForm>availableForForm/);
 assert.match(quotaHotfix, /used\[formIrcKey\]=/, "shared batch scripts must reserve IRC capacity");
@@ -145,7 +145,7 @@ assert.match(app, /const blocked=!v\.rows\.length\|\|v\.errors\.length>0/, "dire
 for(const id of ["downloadReadyExcel","downloadReadyXml","downloadReadyJs"])assert.match(html,new RegExp('id="'+id+'"'));
 assert.match(app, /function downloadPositiveStockExcel\(/, "Excel export must build a real workbook");
 assert.match(app, /XLSX\.writeFile\(book,'IMED_Positive_Inventory_Matches\.xlsx'\)/);
-assert.match(app, /latestPositiveVirtualInventoryRows\(state\.virtualInventory\)/);
+assert.match(app, /latestPositiveVirtualInventoryRows\(effectiveVirtualInventory\(\)\)/);
 assert.match(app, /function downloadCenterMessage\(/);
 assert.match(app, /\$\('downloadReadyExcel'\)\?\.addEventListener\('click',downloadPositiveStockExcel\)/);
 assert.match(app, /\$\('downloadReadyXml'\)\?\.addEventListener\('click'/);
@@ -203,7 +203,7 @@ assert.match(app,/receiverApplySafe\(\)/);
 assert.match(app,/RECEIVER_CODING_CACHE_KEY/,"workbook should be cached locally");
 assert.match(app,/approvedReceiverCodeForCustomer\(customerNameForCoding\)/,"XML must resolve the actual invoice customer");
 assert.match(html,/id="receiverCodingFile"/);
-assert.match(html,/receiver-matcher\.js\?v=0\.33\.0/);
+assert.match(html,/receiver-matcher\.js\?v=0\.34\.1/);
 
 
 // Dashboard financial cards must NOT include all historical Sepidar sales.
@@ -213,7 +213,7 @@ assert.match(app,/function calculateClearanceFinancials\(\)/);
 assert.match(app,/financials\.stockValue===null\?'—'/);
 assert.match(app,/financials\.queueValue===null\?'—'/);
 assert.match(app,/function calculateImedInventoryValue\(\)/);
-const financeSrc=app.slice(app.indexOf("function calculateImedInventoryValue"),app.indexOf("function refresh(){"));
+const financeSrc=app.slice(app.indexOf("function calculateImedInventoryValue"),app.indexOf("function mergeConfirmedReceiptEvents"));
 const financeState={
  virtualInventory:[{irc:"A",inventoryId:"1",remainingQty:10},{irc:"B",inventoryId:"2",remainingQty:5},{irc:"C",inventoryId:"3",remainingQty:0}],
  imed:[{id:"d1",irc:"A",quantity:10,distributionDate:"1405/01/01",imedUnitPrice:100,receiver:"Hosp"},{id:"d2",irc:"B",quantity:5,distributionDate:"1405/01/02",receiver:"Hosp"}],
@@ -226,6 +226,7 @@ const mockAlloc={
 const calculateClearanceFinancials=runInNewContext(
  financeSrc+"\ncalculateClearanceFinancials",{
  state:financeState,
+ effectiveVirtualInventory:()=>financeState.virtualInventory,
  norm:v=>String(v??"").trim().toLowerCase(),
  num:v=>Number(v)||0,
  hasRialAmount:v=>v!==undefined&&v!==null&&String(v).trim()!==""&&Number(v)>0,
@@ -256,3 +257,5 @@ assert.equal(fin.stockValue,null,"unknown stock valuation must be unavailable, n
 assert.equal(fin.queueValue,null,"no planned invoices must be unavailable, not all historical sales");
 
 console.log("IMED Manager contract checks passed.");
+
+[executed on device: DESKTOP-952BNEM (1ab01b8b-aeba-4477-a242-c078e2400c8d)]
