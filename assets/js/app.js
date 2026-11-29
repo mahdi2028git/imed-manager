@@ -265,8 +265,58 @@ function refresh(){
  renderDist();renderSep();refreshDocOptions();renderInventory();refreshXmlDocs();
 }
 function renderDist(){let q=norm($('distSearch')?.value||'');let rows=state.imed.filter(d=>!q||norm([d.distributionNo,d.product,d.irc,d.receiver,d.distributionDate].join(' ')).includes(q)).sort((a,b)=>dateOrderValue(a.distributionDate)-dateOrderValue(b.distributionDate));$('distTable').innerHTML=rows.length?`<div class="table-wrap"><table><thead><tr><th>شماره سند توزیع</th><th>تاریخ</th><th>TypeID</th><th>دریافت‌کننده</th><th>کالا</th><th>IRC</th><th>تعداد توزیع</th><th>فی ریالی IMED</th><th>مبلغ کل IMED (ریال)</th><th>وضعیت تطبیق</th><th></th></tr></thead><tbody>${rows.map(d=>`<tr><td><b>${esc(d.distributionNo||'—')}</b></td><td>${esc(d.distributionDate||'—')}</td><td>${esc(d.typeId||inferTypeId(d)||'نامشخص')}</td><td>${esc(d.receiver||'—')}</td><td>${esc(d.product||'—')}</td><td class="mono">${esc(d.irc||'—')}</td><td>${faNum(d.quantity)}</td><td>${financialValue(d.imedUnitPrice)}</td><td>${moneyOrDash(imedLineTotal(d))}${priceMismatch(d.quantity,d.imedUnitPrice,d.imedTotalAmount)?' ⚠️ اختلاف با فی':''}</td><td>${statusTag(dashboardDocStatus(d))}</td><td><button class="btn small" data-match="${d.id}">تطبیق</button></td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">موردی پیدا نشد یا هنوز سندی وارد نکرده‌اید.</div>';$('distTable').querySelectorAll('[data-match]').forEach(b=>b.onclick=()=>{goto('reconcile');$('reconcileDoc').value=b.dataset.match;openDoc(b.dataset.match)})}
-function renderSep(){let q=norm($('sepSearch')?.value||'');let rows=state.sepidar.filter(s=>!q||norm([s.invoiceNo,s.product,s.irc,s.customer,s.invoiceDate].join(' ')).includes(q)).sort((a,b)=>dateOrderValue(a.invoiceDate)-dateOrderValue(b.invoiceDate)).slice(0,500);$('sepTable').innerHTML=rows.length?`<div class="table-wrap"><table><thead><tr><th>شماره فاکتور</th><th>تاریخ</th><th>مشتری</th><th>نام فارسی کامل کالا</th><th>IRC</th><th>مقدار اصلی</th><th>فی ریالی سپیدار</th><th>مبلغ کل ردیف (ریال)</th></tr></thead><tbody>${rows.map(s=>`<tr><td>${esc(s.invoiceNo||'—')}</td><td>${esc(s.invoiceDate||'—')}</td><td>${esc(s.customer||'—')}</td><td>${esc(s.fullPersianName||s.product||'—')}</td><td class="mono">${esc(s.irc||'—')}</td><td>${faNum(s.quantity)}</td><td>${financialValue(s.unitPrice)}</td><td>${moneyOrDash(sepidarLineTotal(s))}${priceMismatch(s.quantity,s.unitPrice,s.totalAmount)?' ⚠️ اختلاف با فی':''}</td></tr>`).join('')}</tbody></table></div><div class="smalltext" style="margin-top:8px">نمایش ${faNum(rows.length)} ردیف از ${faNum(state.sepidar.length)} ردیف (حداکثر ۵۰۰ ردیف در این نما).</div>`:'<div class="empty">هنوز ردیفی از سپیدار وارد نشده است.</div>'}
-$('distSearch').addEventListener('input',renderDist);$('sepSearch').addEventListener('input',renderSep);
+// Page by DISTINCT invoices (invoice number + date + customer), not by product rows.
+// All source rows remain in state.sepidar, and CSV export still includes all rows.
+let sepPage=1;
+let sepPageSize=7;
+function sepInvoiceKey(s,index){
+ const number=norm(s.invoiceNo),date=norm(s.invoiceDate),customer=norm(s.customer);
+ return number&&date ? [number,date,customer].join('|') : 'incomplete-invoice-row:'+index;
+}
+function renderSep(){
+ const el=$('sepTable'), pager=$('sepPager');
+ if(!el||!pager)return;
+ const query=norm($('sepSearch')?.value||'');
+ const groups=new Map();
+ state.sepidar.forEach((s,i)=>{
+  const key=sepInvoiceKey(s,i);
+  if(!groups.has(key))groups.set(key,{key,number:String(s.invoiceNo||''),date:String(s.invoiceDate||''),customer:String(s.customer||''),lines:[],quantity:0,totalValue:0,priceComplete:true});
+  const g=groups.get(key);
+  g.lines.push(s);
+  g.quantity+=num(s.quantity);
+  const amount=sepidarLineTotal(s);
+  if(amount===null)g.priceComplete=false;
+  else g.totalValue+=num(amount);
+ });
+ const matches=[...groups.values()].filter(g=>!query||norm([g.number,g.date,g.customer].join(' ')).includes(query)||g.lines.some(s=>norm([s.product,s.fullPersianName,s.irc].join(' ')).includes(query)));
+ matches.sort((a,b)=>dateOrderValue(a.date)-dateOrderValue(b.date)||a.number.localeCompare(b.number,'fa',{numeric:true})||a.customer.localeCompare(b.customer,'fa'));
+ const totalPages=Math.max(1,Math.ceil(matches.length/sepPageSize));
+ sepPage=Math.min(Math.max(1,sepPage),totalPages);
+ const from=(sepPage-1)*sepPageSize,visible=matches.slice(from,from+sepPageSize);
+ const totalLines=matches.reduce((n,g)=>n+g.lines.length,0);
+ const summary='<div class="smalltext" aria-live="polite" style="margin:8px 0 12px">تعداد فاکتورهای یکتا: <b>'+faNum(matches.length)+'</b> | ردیف‌های کالا: <b>'+faNum(totalLines)+'</b> | نمایش '+faNum(visible.length?from+1:0)+' تا '+faNum(from+visible.length)+' | صفحه '+faNum(sepPage)+' از '+faNum(totalPages)+'</div>';
+ el.innerHTML=summary+(visible.length?visible.map(g=>{
+  const amountText=g.priceComplete?faNum(g.totalValue)+' ریال':'مبلغ بعضی ردیف‌ها نامشخص';
+  return '<details class="card" style="margin:8px 0;padding:12px">'+
+   '<summary style="cursor:pointer;line-height:1.9"><b>فاکتور '+esc(g.number||'بدون شماره')+'</b> — '+esc(g.date||'تاریخ نامشخص')+
+   ' — '+esc(g.customer||'مشتری نامشخص')+
+   ' <span class="smalltext">('+faNum(g.lines.length)+' ردیف کالا، '+faNum(g.quantity)+' واحد، '+esc(amountText)+')</span></summary>'+
+   '<div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>کالا</th><th>IRC</th><th>تعداد</th><th>فی ریالی</th><th>جمع ریالی</th></tr></thead><tbody>'+
+   g.lines.map(s=>'<tr><td>'+esc(s.fullPersianName||s.product||'—')+'</td><td class="mono">'+esc(s.irc||'—')+'</td><td>'+faNum(s.quantity)+'</td><td>'+financialValue(s.unitPrice)+'</td><td>'+moneyOrDash(sepidarLineTotal(s))+(priceMismatch(s.quantity,s.unitPrice,s.totalAmount)?' ⚠️ اختلاف مبلغ':'')+'</td></tr>').join('')+
+   '</tbody></table></div></details>';
+ }).join(''):'<div class="empty">فاکتوری مطابق جست‌وجو پیدا نشد؛ فیلتر را پاک کن یا فایل سپیدار را وارد کن.</div>');
+ const button=(page,label,disabled,active=false)=>'<button type="button" class="btn small'+(active?' primary':'')+'" data-sep-page="'+page+'" '+(disabled?'disabled':'')+' aria-label="'+esc(label)+'" '+(active?'aria-current="page"':'')+'>'+esc(label)+'</button>';
+ let html=button(1,'اول',sepPage===1)+button(sepPage-1,'قبلی',sepPage===1);
+ const start=Math.max(1,Math.min(sepPage-2,totalPages-4)),end=Math.min(totalPages,start+4);
+ for(let n=start;n<=end;n++)html+=button(n,String(n),false,n===sepPage);
+ html+=button(sepPage+1,'بعدی',sepPage===totalPages)+button(totalPages,'آخر',sepPage===totalPages);
+ pager.innerHTML=matches.length?html:'';
+}
+$('distSearch').addEventListener('input',renderDist);
+let sepSearchDebounce=null;
+$('sepSearch').addEventListener('input',()=>{sepPage=1;clearTimeout(sepSearchDebounce);sepSearchDebounce=setTimeout(renderSep,180)});
+$('sepPageSize').addEventListener('change',e=>{const value=Number(e.target.value);sepPageSize=value===10?10:7;sepPage=1;renderSep()});
+$('sepPager').addEventListener('click',e=>{const button=e.target.closest('button[data-sep-page]');if(!button||button.disabled)return;const n=Number(button.dataset.sepPage);if(!Number.isInteger(n)||n<1)return;sepPage=n;renderSep();$('sepTable').scrollIntoView({block:'start',behavior:'smooth'})});
 $('deleteAllSepidar').onclick=async()=>{if(!state.sepidar.length)return toast('اطلاعات سپیدار خالی است');if(!confirm(`تمام ${faNum(state.sepidar.length)} ردیف سپیدار و همه تخصیص‌های قبلی حذف شوند؟ اسناد IMED و انبار مجازی باقی می‌مانند.`))return;const oldCount=state.sepidar.length;state.sepidar=[];state.allocations={};invalidateSepidarSearchIndex();await save();toast(`${faNum(oldCount)} ردیف سپیدار و تخصیص‌های وابسته حذف شدند؛ حالا فایل را دوباره وارد کن.`);goto('sepidar')};
 function refreshDocOptions(){let el=$('reconcileDoc');if(!el)return;let prev=el.value||state.currentDoc;el.innerHTML='<option value="">انتخاب کنید</option>'+state.imed.slice().sort((a,b)=>dateOrderValue(a.distributionDate)-dateOrderValue(b.distributionDate)).map(d=>`<option value="${d.id}">${esc(d.distributionNo||'بدون شماره')} — ${esc(d.distributionDate||'بدون تاریخ')} — TypeID: ${esc(d.typeId||inferTypeId(d)||'نامشخص')} — ${esc(d.product||'بدون نام')} — ${faNum(d.quantity)}</option>`).join('');if(state.imed.some(d=>d.id===prev))el.value=prev;}
 $('reconcileDoc').addEventListener('change',e=>openDoc(e.target.value));
