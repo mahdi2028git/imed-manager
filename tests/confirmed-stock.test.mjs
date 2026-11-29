@@ -1,0 +1,30 @@
+import assert from 'node:assert/strict';
+import '../assets/js/confirmed-stock.js';
+const x=globalThis.IMEDConfirmedStock;
+assert.ok(x,'ledger helper missing');
+const stock=[{inventoryId:'1145370',irc:'5499896013926258',remainingQty:1000},{inventoryId:'1145370',irc:'5499896013926258',remainingQty:950},{inventoryId:'1145371',irc:'1426250393192361',remainingQty:100}];
+const original=JSON.stringify(stock);
+const first=x.prepare({receiptNo:'IMED-RECEIPT-100',invoiceNo:'253',invoiceDate:'1399/04/18',irc:'5499896013926258',inventoryId:'1145370',quantity:50},stock,[]);
+const events=[first];
+const summary=x.summarize(stock,events);
+assert.equal(summary.snapshotQty,1050);
+assert.equal(summary.currentQty,1000);
+assert.equal(summary.appliedDecrease,50);
+assert.equal(summary.confirmedDocuments,1);
+assert.equal(summary.projected.get('5499896013926258|1145370'),900);
+assert.equal(JSON.stringify(stock),original,'official stock must not mutate');
+assert.throws(()=>x.prepare({receiptNo:'IMED-RECEIPT-100',invoiceNo:'253',invoiceDate:'1399/04/18',irc:'5499896013926258',inventoryId:'1145370',quantity:50},stock,events),/قبلاً/);
+assert.throws(()=>x.prepare({receiptNo:'IMED-RECEIPT-101',invoiceNo:'253',invoiceDate:'1399/04/18',irc:'5499896013926258',inventoryId:'1145370',quantity:901},stock,events),/بیشتر/);
+assert.throws(()=>x.prepare({receiptNo:'IMED-RECEIPT-101',invoiceNo:'253',invoiceDate:'1399/04/18',irc:'5499896013926258',inventoryId:'12345678',quantity:10},stock,events),/Snapshot/);
+const newSnapshot=[{inventoryId:'1145370',irc:'5499896013926258',remainingQty:900},{inventoryId:'1145371',irc:'1426250393192361',remainingQty:100}];
+assert.deepEqual(x.reconcileCandidates(stock,newSnapshot,events),[first.id]);
+const reflected=x.summarize(newSnapshot,[{...first,reflectedAt:'2026-11-29T10:00:00Z'}]);
+assert.equal(reflected.appliedDecrease,0,'reflected receipts must not be subtracted again');
+assert.equal(reflected.currentQty,1000);
+assert.equal(reflected.confirmedQty,50);
+const missing=x.summarize([],events);
+assert.equal(missing.unmatchedPending,1);
+assert.equal(missing.currentQty,0);
+console.log('confirmed-stock tests passed: unique receipts, quantity limits, immutable snapshot, reconciliation, no double subtraction');
+
+[executed on device: DESKTOP-952BNEM (1ab01b8b-aeba-4477-a242-c078e2400c8d)]
