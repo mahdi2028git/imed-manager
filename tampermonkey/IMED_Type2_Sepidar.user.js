@@ -1,10 +1,11 @@
 // ==UserScript==
 // @name IMED Type 2 Sepidar
 // @namespace https://github.com/mahdi2028git/imed-manager
-// @version 2.41
+// @version 2.42
 // @updateURL https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Type2_Sepidar.user.js
 // @downloadURL https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Type2_Sepidar.user.js
 // @match https://register.imed.ir/SaleDistribution/Dist/Dist_QuotaDistribution.aspx*
+// @run-at document-idle
 // @grant none
 // ==/UserScript==
 (() => {
@@ -498,7 +499,7 @@
     if(document.getElementById('imed-mobile-controls-v240'))return;
     const panel=document.createElement('div');panel.id='imed-mobile-controls-v240';
     panel.style.cssText='position:fixed;bottom:12px;right:12px;z-index:2147483647;background:#172338;color:white;padding:10px;border-radius:10px;box-shadow:0 2px 14px #0008;max-width:230px;font:13px sans-serif;direction:rtl';
-    const title=document.createElement('div');title.textContent='IMED v2.41 — دسته‌ای آزمایشی';panel.append(title);
+    const title=document.createElement('div');title.textContent='IMED v2.42 — دسته‌ای آزمایشی';panel.append(title);
     const output=document.createElement('div');output.style.cssText='margin:6px 0;max-height:90px;overflow:auto;white-space:pre-wrap';output.textContent='بدون صدور نهایی';panel.append(output);
     const action=(label,fn)=>{const b=document.createElement('button');b.textContent=label;b.type='button';b.style.cssText='margin:3px;padding:6px;border-radius:6px';b.onclick=()=>{try{const value=fn();output.textContent=typeof value==='string'?value:JSON.stringify(value).slice(0,300)}catch(e){output.textContent='خطا: '+e.message;console.error(e)}};panel.append(b)};
     action('وضعیت',()=>IMED.status());
@@ -506,22 +507,22 @@
     action('توقف دسته‌ای',()=>IMED.batchStop());
     action('وضعیت دسته‌ای',()=>IMED.batchStatus());
     action('فاکتورها',()=>{const q=IMED.queue();return 'فاکتورهای قابل بررسی: '+q.length+' | اولین اندیس: '+(q[0]?.index??'ندارد')});
-    action('شروع فاکتور',()=>{const x=window.prompt('شماره اندیس فاکتور از IMED.queue()');if(x===null)return 'لغو شد';if(!/^\\d+$/.test(x.trim()))throw Error('اندیس نامعتبر');return IMED.load(Number(x))});
+    action('شروع فاکتور',()=>{const x=window.prompt('شماره اندیس فاکتور از IMED.queue()');if(x===null)return 'لغو شد';if(!/^\d+$/.test(x.trim()))throw Error('اندیس نامعتبر');return IMED.load(Number(x))});
     action('ادامه',()=>IMED.resume());
     action('دریافت‌کننده',()=>IMED.receiverStep());
     document.body.append(panel);
-    batchSchedule();
+    // Never automatically resume a paused or failed batch on page load.
   };
   const boot=()=>{
     const d=diagnose();
     if(!correctPage() || !d.ircField || !d.searchButton || !d.form) {
-      console.warn('IMED v2.40 loaded; page controls not ready. No operation performed. Run IMED.diagnose().');
+      console.warn('IMED v2.42 loaded; page controls not ready. No operation performed. Run IMED.diagnose().');
       return;
     }
-    if(state?.lines?.length) {try {if(!state.startDate)console.info('IMED: Preserving previously loaded invoice. To start from the earliest invoice in a new file, use IMED.load() after reviewing the draft.');resume();} catch(e) {console.warn(e.message);}}
+    if(state?.lines?.length) console.info('IMED: Existing invoice state preserved. No automatic resume on page load; inspect status before continuing.');
     else { batchAudit(); console.info('IMED: preflight only; date and duplicate checks disabled; no automatic submission.'); }
   };
   if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',()=>{mobileControls();boot()},{once:true}); else {mobileControls();boot();}
-  return 'IMED v2.40 installed (see diagnostics)';
+  return 'IMED v2.42 installed (see diagnostics)';
 })()
 ;
