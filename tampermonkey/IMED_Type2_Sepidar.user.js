@@ -1,7 +1,8 @@
 // ==UserScript==
 // @name IMED Type 2 Sepidar
 // @namespace https://github.com/mahdi2028git/imed-manager
-// @version 2.43
+// @version 2.44
+// @description Type-2 document lookup helper, chronological fiscal invoices, safe copy/import; temporary save only
 // @description Chronological fiscal-period invoice queue (97 to 405), reviewed IMED draft only, no final issue
 // @updateURL https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Type2_Sepidar.user.js
 // @downloadURL https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Type2_Sepidar.user.js
@@ -188,7 +189,7 @@
   // Do not hide invoices lacking an IRC/InventoryID; keep them visible as review items.
   // The batch executor safely skips them without inventing fields or submitting a document.
   const queue = () => {
-    const q=orderedRows(EMBEDDED).map(({r:g,i:index,date})=>{
+    const q=orderedRows(EMBEDDED).filter(({r:g})=>isType2Hospital(g.customer)).map(({r:g,i:index,date})=>{
       const eligible=g.rows.filter(r=>POSITIVE_IRCS.has(r.irc)&&r.ids.length&&Number.isSafeInteger(r.quantity)&&r.quantity>0&&Number.isSafeInteger(r.price)&&r.price>0).length;
       return {index,key:invoiceKeyOf(g),period:fiscalPeriodOf(date),no:g.no,date,customer:g.customer,
         rows:eligible,totalRows:g.rows.length,status:eligible?'READY_FOR_LIVE_REVIEW':'NEEDS_MATCHING'};
@@ -196,7 +197,7 @@
     console.table(q);return q;
   };
   const list = () => {
-    const items=orderedRows(EMBEDDED).map(({r:g,i:index,date})=>({index,key:invoiceKeyOf(g),no:g.no,date,customer:g.customer,rows:g.rows.length,matched:g.rows.filter(r=>r.irc).length}));
+    const items=orderedRows(EMBEDDED).filter(({r:g})=>isType2Hospital(g.customer)).map(({r:g,i:index,date})=>({index,key:invoiceKeyOf(g),no:g.no,date,customer:g.customer,rows:g.rows.length,matched:g.rows.filter(r=>r.irc).length}));
     console.table(items);return items;
   };
   const review = i => {
@@ -209,11 +210,13 @@
     // Numeric indexes remain backwards compatible; string lookup requires period_no.
     const matches=typeof wanted==='number'?[EMBEDDED[wanted]]:
       typeof wanted==='string'?EMBEDDED.filter(x=>invoiceKeyOf(x)===norm(wanted)):
+      wanted?.helperGroup?[wanted.helperGroup]:
       wanted?EMBEDDED.filter(x=>x.no===norm(wanted.no)&&x.date===sourceDate(wanted.date)):[];
     if(typeof wanted==='string'&&!/^((9[789])|(40[0-5])|(403-[12]))_\d+$/.test(norm(wanted)))
       fail('Use period_invoice, e.g. 97_382 or 403-2_74 (a bare invoice number is ambiguous).');
     if(matches.length!==1||!matches[0])return list();
     const g=matches[0]; if(!g.rows.length)fail('Source invoice lines missing.');
+    if(!isType2Hospital(g.customer))fail('TypeID=2 only: hospital recipient could not be established.');
     const lines=[];
     for(const r of g.rows.filter(r=>POSITIVE_IRCS.has(r.irc)&&r.ids.length)){
       const irc=r.irc, ids=r.ids.slice();
@@ -551,14 +554,180 @@
     if(state?.tempSave)return batchTick();
     window.setTimeout(()=>{if(batchRead()?.running)batchTick()},900);
   };
-  window.IMED={batchStart,batchStop,batchStatus,batchTick,receiverStep,repairDraft,resume,batchAudit,queue,list,review,
+
+  // Scoped Type-2 helper. The downloaded data is a candidate index, NOT proof
+  // of registration eligibility. No UI action below submits a native IMED form.
+  const TYPE2_DATA_KEY='IMED.type2.doc-helper.v1';
+  const isType2Hospital = customer => {
+    const n=String(customer??'').replace(/[يى]/g,'ی').replace(/ك/g,'ک').toLowerCase();
+    return !n.includes('داروخانه') && (n.includes('بیمارستان') || n.includes('hospital'));
+  };
+  const helperValidate = data => {
+    if(!data || data.v!==1 || !Array.isArray(data.docs) || !Array.isArray(data.invoices) ||
+      data.docs.length>3000 || data.invoices.length>10000)fail('Type2 helper data has an invalid shape.');
+    const keys=new Set();
+    for(const doc of data.docs) {
+      if(!Array.isArray(doc)||doc.length<6||!/^\d{5,14}$/.test(String(doc[0]))||
+        !/^\d{5,30}$/.test(String(doc[1]))||!sourceDate(doc[2])||!Array.isArray(doc[5]))fail('Invalid IMED document row in helper file.');
+    }
+    for(const row of data.invoices) {
+      if(!Array.isArray(row)||row.length<5||!/^((97|98|99)|(400|401|402|404|405)|(403-[12]))_\d+$/.test(row[0])||
+        !sourceDate(row[1])||!isType2Hospital(row[2])||!Array.isArray(row[4]))fail('Invalid Type2 invoice in helper file.');
+      if(keys.has(row[0]))fail('Duplicate fiscal invoice key: '+row[0]);
+      keys.add(row[0]);
+      if(row[4].some(link=>!Array.isArray(link)||!Number.isInteger(link[0])||link[0]<0||link[0]>=data.docs.length||![0,1,2,3].includes(link[1])))
+        fail('Invalid document/invoice link.');
+    }
+    return data;
+  };
+  let helperIndex=null;
+  const helperData=()=> {
+    if(helperIndex)return helperIndex;
+    const raw=localStorage.getItem(TYPE2_DATA_KEY);
+    if(!raw)return null;
+    try{helperIndex=helperValidate(JSON.parse(raw));return helperIndex;}
+    catch(error){console.error('[IMED helper] Saved index needs reimport:',error);return null;}
+  };
+  const helperImport = data => {
+    const parsed=helperValidate(typeof data==='string'?JSON.parse(data):data);
+    localStorage.setItem(TYPE2_DATA_KEY,JSON.stringify(parsed));
+    helperIndex=parsed;
+    return {type2Invoices:parsed.invoices.length,documentRows:parsed.docs.length};
+  };
+  const helperLookupData=(data,number)=>{
+    const target=norm(number).replace(/\D/g,'');
+    if(!target||target.length>14)return [];
+    return data.invoices.flatMap(row=>{
+      const links=row[4].filter(link=>String(data.docs[link[0]][0])===target);
+      return links.map(([docIndex,evidence])=>({
+        key:row[0],date:row[1],customer:row[2],source:row[3],evidence,
+        doc:data.docs[docIndex],docIndex
+      }));
+    }).sort((a,b)=>a.date.localeCompare(b.date)||a.key.localeCompare(b.key,'en',{numeric:true})||
+      b.evidence-a.evidence);
+  };
+  const helperFindDocument=number=>{
+    const data=helperData();
+    if(!data)fail('Helper data has not been imported; use the import button first.');
+    const rows=helperLookupData(data,number);
+    console.table(rows.map(x=>({periodInvoice:x.key,date:x.date,document:x.doc[0],IRC:x.doc[1],inventoryIds:x.doc[5].map(v=>v[0]).join(','),
+      source:x.source===1?'USER':x.source===2?'ASSISTANT':'BOTH',evidence:x.evidence})));
+    return rows;
+  };
+  const helperQueue=()=>{
+    const data=helperData();if(!data)fail('Import Type2 data first.');
+    return data.invoices.map(x=>({key:x[0],date:x[1],customer:x[2],source:x[3],documentLinks:x[4].length})).
+      sort((a,b)=>a.date.localeCompare(b.date)||a.key.localeCompare(b.key,'en',{numeric:true}));
+  };
+  const helperCopyText=entry=>{
+    const d=entry.doc,parts=entry.key.split('_'),g=EMBEDDED.find(x=>invoiceKeyOf(x)===entry.key);
+    const saleRows=(g?.rows||[]).filter(r=>r.irc===d[1] && r.ids?.some(id=>d[5].some(v=>v[0]===id)));
+    const header=[
+      'شماره سند توزیع آیمد: '+d[0],
+      'تاریخ توزیع آیمد: '+d[2],
+      'شناسه فاکتور سپیدار: '+entry.key,
+      'دوره مالی: '+parts[0],
+      'شماره فاکتور: '+parts[1],
+      'تاریخ فاکتور: '+entry.date,
+      'دریافت کننده: '+entry.customer,
+      'TypeID: 2 (نام بیمارستان؛ نیازمند تأیید در فرم)',
+      'دانشگاه: تعیین از فهرست رسمی فرم',
+      'IRC: '+d[1],
+      'کالا: '+d[3],
+      'شرح فنی: '+d[4],
+      'کدهای انبار مجازی / مانده: '+d[5].map(v=>v[0]+' ('+v[1]+')').join('، '),
+      'وضعیت شاهد: '+(entry.evidence===3?'قوی، تخصیص نهایی کنترل شود':entry.evidence===2?'قوی پیشنهادی، تخصیص نشده':entry.evidence===1?'قابل بررسی':'تطبیق کالا تأیید نشده')
+    ];
+    if(saleRows.length){
+      for(const row of saleRows)header.push('ردیف سپیدار: '+row.product+' | تعداد: '+row.quantity+' | فی ریالی: '+row.price+' | IRC: '+row.irc);
+    }else header.push('تعداد/فی ریالی سپیدار: باید از اصل فاکتور بررسی شود (از روی فی سند آیمد حدس زده نشود)');
+    return header.join('\n');
+  };
+  const helperCopy=async text=>{
+    if(navigator.clipboard?.writeText){try{await navigator.clipboard.writeText(text);return true;}catch(error){console.warn('[IMED helper] clipboard API:',error);}}
+    const ta=document.createElement('textarea');ta.value=text;
+    ta.style.cssText='position:fixed;left:-9999px;top:-9999px';document.body.append(ta);
+    ta.focus();ta.select();let ok=false;try{ok=document.execCommand('copy');}catch{}
+    ta.remove();return ok;
+  };
+  const helperStart = entry=>{
+    if(entry.evidence<2)fail('Source match not strong enough for form autofill; copy and inspect invoice first.');
+    const d=entry.doc,g=EMBEDDED.find(x=>invoiceKeyOf(x)===entry.key);
+    if(!g||sourceDate(g.date)!==entry.date)fail('Invoice not in original embedded source; use Copy fields.');
+    const rows=g.rows.filter(r=>r.irc===d[1] && r.ids?.some(id=>d[5].some(v=>v[0]===id)) &&
+      Number.isSafeInteger(r.quantity)&&r.quantity>0&&Number.isSafeInteger(r.price)&&r.price>0);
+    if(!rows.length)fail('No verified matching product/price in embedded invoice; use Copy fields.');
+    const chosenIds=new Set(d[5].map(x=>x[0]));
+    const helperGroup={date:g.date,no:g.no,customer:g.customer,rows:rows.map(r=>({...r,ids:r.ids.filter(id=>chosenIds.has(id))}))};
+    if(helperGroup.rows.some(r=>!r.ids.length))fail('No matching authorized InventoryID for selected document.');
+    return load({helperGroup});
+  };
+  const installType2Helper=()=>{
+    if(!correctPage()||document.getElementById('imed-type2-document-helper'))return;
+    const panel=document.createElement('section');panel.id='imed-type2-document-helper';panel.dir='rtl';
+    panel.style.cssText='position:fixed;left:8px;bottom:8px;width:min(385px,calc(100vw - 16px));max-height:68vh;overflow:auto;background:#fff;color:#152233;border:1px solid #8199b3;border-radius:10px;padding:8px;z-index:2147483645;font:12px Tahoma,sans-serif;line-height:1.75;box-shadow:0 6px 20px #0005';
+    const title=document.createElement('div');title.textContent='IMED TypeID=2 | جست‌وجوی سند و فاکتور (۹۷ تا ۴۰۵)';
+    title.style.cssText='font-weight:bold;font-size:13px;margin-bottom:5px';
+    const controls=document.createElement('div');controls.style.cssText='display:flex;gap:4px;flex-wrap:wrap';
+    const input=document.createElement('input');input.placeholder='شماره سند آیمد را وارد کنید';input.type='text';
+    input.style.cssText='min-width:0;flex:1;padding:5px';
+    const searchBtn=document.createElement('button');searchBtn.type='button';searchBtn.textContent='جست‌وجو';
+    const importBtn=document.createElement('button');importBtn.type='button';importBtn.textContent='بارگذاری داده';
+    const fileInput=document.createElement('input');fileInput.type='file';fileInput.accept='.json,application/json';fileInput.hidden=true;
+    const mini=document.createElement('div');mini.style.cssText='margin-top:5px;font-weight:bold';
+    const results=document.createElement('div');results.style.cssText='margin-top:5px;max-height:36vh;overflow:auto';
+    const msg=text=>{mini.textContent=text;};
+    const btn=(label,fn)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.style.cssText='margin:2px;padding:4px 7px;cursor:pointer';b.addEventListener('click',()=>{Promise.resolve().then(fn).catch(e=>{console.error('[IMED helper]',e);msg('خطا: '+e.message);});});return b;};
+    const render=()=>{
+      results.replaceChildren();
+      const data=helperData();
+      if(!data){msg('ابتدا فایل JSON فاکتورهای TypeID=2 را یک‌بار وارد کنید؛ اطلاعات در این مرورگر حفظ می‌شود.');return;}
+      const rows=helperLookupData(data,input.value);
+      msg('فاکتورهای TypeID=2: '+data.invoices.length+' | نتیجه این سند: '+rows.length+' | ترتیب: قدیمی به جدید');
+      if(!rows.length){results.textContent='موردی برای این شماره سند در داده‌های فعلی پیدا نشد.';return;}
+      const maxShown=300;
+      for(const e of rows.slice(0,maxShown)){
+        const item=document.createElement('div');item.style.cssText='border-top:1px solid #ddd;padding:5px 0';
+        const line=document.createElement('div');
+        const label=e.evidence===3?'قوی':e.evidence===2?'پیشنهادی قوی':e.evidence===1?'نیازمند بررسی':'شاهد ناکافی';
+        line.textContent=e.date+' | '+e.key+' | '+e.customer+' | '+label;item.append(line);
+        const info=document.createElement('div');info.textContent='IRC: '+e.doc[1]+' | کد انبار: '+e.doc[5].map(x=>x[0]+'('+x[1]+')').join('، ');
+        item.append(info);
+        item.append(btn('کپی فیلدها',async()=>{msg(await helperCopy(helperCopyText(e))?'اطلاعات '+e.key+' کپی شد':'کپی خودکار ممکن نشد؛ متن در Console چاپ شد');console.info(helperCopyText(e));}));
+        const storedInvoice=EMBEDDED.find(g=>invoiceKeyOf(g)===e.key&&sourceDate(g.date)===e.date);
+        const canStart=e.evidence>=2 && !!storedInvoice && storedInvoice.rows.some(r=>
+          r.irc===e.doc[1] && r.ids?.some(id=>e.doc[5].some(v=>v[0]===id)) &&
+          Number.isSafeInteger(r.quantity)&&r.quantity>0&&Number.isSafeInteger(r.price)&&r.price>0);
+        if(canStart)item.append(btn('کمک به تکمیل فرم',()=>{const out=helperStart(e);msg('شروع '+e.key+': '+String(out).slice(0,100));}));
+        results.append(item);
+      }
+      if(rows.length>maxShown){const extra=document.createElement('div');extra.textContent='تعداد نتایج زیاد است؛ لطفاً سند مشخص‌تری انتخاب کنید.';results.append(extra);}
+    };
+    searchBtn.addEventListener('click',render);input.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();render();}});
+    importBtn.addEventListener('click',()=>fileInput.click());
+    fileInput.addEventListener('change',async()=>{
+      try{const file=fileInput.files?.[0];if(!file)return;if(file.size>2_000_000)fail('Helper JSON exceeds 2 MB.');
+        const summary=helperImport(await file.text());
+        msg('بارگذاری شد: '+summary.type2Invoices+' فاکتور؛ '+summary.documentRows+' ردیف سند/کالا');render();
+      }catch(error){console.error('[IMED helper] Import:',error);msg('فایل معتبر نیست: '+error.message);}
+      finally{fileInput.value='';}
+    });
+    controls.append(input,searchBtn,importBtn,fileInput);
+    panel.append(title,controls,mini,results);
+    const minimize=btn('جمع‌کردن پنل',()=>{const hidden=controls.hidden=!controls.hidden;results.hidden=hidden;mini.hidden=hidden;minimize.textContent=hidden?'بازکردن پنل':'جمع‌کردن پنل';});
+    panel.insertBefore(minimize,title);
+    document.body.append(panel);
+    if(helperData())msg('فاکتورهای بیمارستانی بارگذاری شده‌اند. شماره سند آیمد را وارد کنید.');
+    else msg('فایل داده Type2 را یک‌بار بارگذاری کنید.');
+  };
+  window.IMED={batchStart,batchStop,batchStatus,batchTick,receiverStep,repairDraft,resume,batchAudit,queue,list,review,helperImport,helperQueue,helperFindDocument,helperCopyText,
     fiscalKey:invoiceKeyOf,fiscalPeriod:fiscalPeriodOf,saleDateReview,load,loadText,loadInvoice:(no,date)=>load({no,date}),plan,unitRials,status:()=>state?.temporalPolicyVersion!==2?{stage:'old-state-blocked'}:state?.tempSave?state.tempSave:state.finished?{stage:'filled'}:state.lines.some(x=>!x.ids?.length)?{stage:'no-date-valid-stock',lines:state.lines}:plan(),temporaryStatus,retryTemporary,recoverMissingDraft,search,add,fill,diagnose,retryAuto,checkboxes:checkboxReport,selectInventory,allocation:()=>{const l=selected();const a=allocate(plan().candidates,l.quantity);console.table(a);return a;}};
   // Mobile-friendly controls: no developer console required; no final issue action.
   const mobileControls=()=>{
     if(document.getElementById('imed-mobile-controls-v240'))return;
     const panel=document.createElement('div');panel.id='imed-mobile-controls-v240';
     panel.style.cssText='position:fixed;bottom:12px;right:12px;z-index:2147483647;background:#172338;color:white;padding:10px;border-radius:10px;box-shadow:0 2px 14px #0008;max-width:230px;font:13px sans-serif;direction:rtl';
-    const title=document.createElement('div');title.textContent='IMED v2.43 — به ترتیب تاریخ';panel.append(title);
+    const title=document.createElement('div');title.textContent='IMED v2.44 — به ترتیب تاریخ';panel.append(title);
     const output=document.createElement('div');output.style.cssText='margin:6px 0;max-height:90px;overflow:auto;white-space:pre-wrap';output.textContent='بدون صدور نهایی';panel.append(output);
     const action=(label,fn)=>{const b=document.createElement('button');b.textContent=label;b.type='button';b.style.cssText='margin:3px;padding:6px;border-radius:6px';b.onclick=()=>{try{const value=fn();output.textContent=typeof value==='string'?value:JSON.stringify(value).slice(0,300)}catch(e){output.textContent='خطا: '+e.message;console.error(e)}};panel.append(b)};
     action('وضعیت',()=>IMED.status());
@@ -574,14 +743,15 @@
   };
   const boot=()=>{
     const d=diagnose();
+    installType2Helper();
     if(!correctPage() || !d.ircField || !d.searchButton || !d.form) {
-      console.warn('IMED v2.43 loaded; page controls not ready. No operation performed. Run IMED.diagnose().');
+      console.warn('IMED v2.44 loaded; page controls not ready. No operation performed. Run IMED.diagnose().');
       return;
     }
     if(state?.lines?.length) console.info('IMED: Existing invoice state preserved. No automatic resume on page load; inspect status before continuing.');
     else { batchAudit(); console.info('IMED: preflight only; date and duplicate checks disabled; no automatic submission.'); }
   };
   if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',()=>{mobileControls();boot()},{once:true}); else {mobileControls();boot();}
-  return 'IMED v2.43 installed (see diagnostics)';
+  return 'IMED v2.44 installed (see diagnostics)';
 })()
 ;

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const src = readFileSync(new URL('../tampermonkey/IMED_Type2_Sepidar.user.js', import.meta.url), 'utf8');
-assert.match(src, /\/\/ @version 2\.43/);
+assert.match(src, /\/\/ @version 2\.44/);
 assert.match(src, /@updateURL https:\/\/raw\.githubusercontent\.com\/mahdi2028git\/imed-manager\/main\/tampermonkey\/IMED_Type2_Sepidar\.user\.js/);
 const start = src.indexOf('  const sourceDate = value => {');
 const end = src.indexOf('  const EMBEDDED = [', start);
@@ -40,7 +40,7 @@ assert.ok(sorted.every((x,i) => i === 0 || sorted[i-1].date <= x.date), 'Chronol
 const keys = invoices.map(invoiceKeyOf);
 assert.ok(keys.every(Boolean), 'All invoices need a financial-period key');
 assert.equal(new Set(keys).size, keys.length, 'No duplicate period + number within embedded queue');
-assert.match(src, /const queue = \(\) => \{\s+const q=orderedRows\(EMBEDDED\)/);
+assert.match(src, /const queue = \(\) => \{\s+const q=orderedRows\(EMBEDDED\)\.filter\(/);
 assert.match(src, /status:eligible\?'READY_FOR_LIVE_REVIEW':'NEEDS_MATCHING'/);
 assert.match(src, /typeof wanted==='string'\?EMBEDDED\.filter\(x=>invoiceKeyOf\(x\)===norm\(wanted\)\)/);
 assert.match(src, /b\.processed\.some\(x=>x\.key===item\.key/);
