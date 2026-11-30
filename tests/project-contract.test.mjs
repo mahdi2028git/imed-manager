@@ -257,5 +257,3 @@ assert.equal(fin.stockValue,null,"unknown stock valuation must be unavailable, n
 assert.equal(fin.queueValue,null,"no planned invoices must be unavailable, not all historical sales");
 
 console.log("IMED Manager contract checks passed.");
-
-[executed on device: DESKTOP-952BNEM (1ab01b8b-aeba-4477-a242-c078e2400c8d)]
