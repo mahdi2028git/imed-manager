@@ -22,7 +22,10 @@ jobs:
         run: |
           node --check assets/js/app.js
           node --check tampermonkey/IMED_Grok_Tampermonkey.user.js
+          node --check tampermonkey/IMED_Type2_Sepidar.user.js
       - name: Check Worker module syntax
         run: node --input-type=module --check < cloudflare/worker.js
       - name: Run project contract tests
-        run: node tests/project-contract.test.mjs
+        run: |
+          node tests/project-contract.test.mjs
+          node tests/fiscal-invoice-queue.test.mjs
