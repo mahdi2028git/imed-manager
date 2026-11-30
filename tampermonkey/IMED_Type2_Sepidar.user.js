@@ -567,11 +567,11 @@
       data.docs.length>3000 || data.invoices.length>10000)fail('Type2 helper data has an invalid shape.');
     const keys=new Set();
     for(const doc of data.docs) {
-      if(!Array.isArray(doc)||doc.length<6||!/^\\d{5,14}$/.test(String(doc[0]))||
-        !/^\\d{5,30}$/.test(String(doc[1]))||!sourceDate(doc[2])||!Array.isArray(doc[5]))fail('Invalid IMED document row in helper file.');
+      if(!Array.isArray(doc)||doc.length<6||!/^\d{5,14}$/.test(String(doc[0]))||
+        !/^\d{5,30}$/.test(String(doc[1]))||!sourceDate(doc[2])||!Array.isArray(doc[5]))fail('Invalid IMED document row in helper file.');
     }
     for(const row of data.invoices) {
-      if(!Array.isArray(row)||row.length<5||!/^((97|98|99)|(400|401|402|404|405)|(403-[12]))_\\d+$/.test(row[0])||
+      if(!Array.isArray(row)||row.length<5||!/^((97|98|99)|(400|401|402|404|405)|(403-[12]))_\d+$/.test(row[0])||
         !sourceDate(row[1])||!isType2Hospital(row[2])||!Array.isArray(row[4]))fail('Invalid Type2 invoice in helper file.');
       if(keys.has(row[0]))fail('Duplicate fiscal invoice key: '+row[0]);
       keys.add(row[0]);
@@ -595,7 +595,7 @@
     return {type2Invoices:parsed.invoices.length,documentRows:parsed.docs.length};
   };
   const helperLookupData=(data,number)=>{
-    const target=norm(number).replace(/\\D/g,'');
+    const target=norm(number).replace(/\D/g,'');
     if(!target||target.length>14)return [];
     return data.invoices.flatMap(row=>{
       const links=row[4].filter(link=>String(data.docs[link[0]][0])===target);
