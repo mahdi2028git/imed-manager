@@ -13,7 +13,7 @@
 <body>
 <div class="shell">
 <aside class="sidebar">
-  <div class="brand"><div class="brand-mark"><img class="brand-logo" src="https://toseesalamat.com/wp-content/uploads/2024/12/newlogo1-1536x283.webp" alt="لوگوی توسعه سلامت میهن" /></div><div><b>سامانه توسعه سلامت میهن</b><small>مدیریت اسناد و تطبیق IMED</small></div></div>
+  <div id="vue-release" style="padding:8px 0;font-size:12px;color:inherit"><span>IMED Manager · 2.0</span></div><div class="brand"><div class="brand-mark"><img class="brand-logo" src="https://toseesalamat.com/wp-content/uploads/2024/12/newlogo1-1536x283.webp" alt="لوگوی توسعه سلامت میهن" /></div><div><b>سامانه توسعه سلامت میهن</b><small>مدیریت اسناد و تطبیق IMED</small></div></div>
   <nav class="nav">
     <button class="active" data-view="dashboard"><span class="ico">▦</span>داشبورد</button>
     <button data-view="import"><span class="ico">⇧</span>ورود اطلاعات</button>
@@ -247,7 +247,10 @@
 <script src="assets/js/receiver-matcher.js?v=0.34.1"></script>
 <script src="assets/js/confirmed-stock.js?v=0.34.1"></script>
 <script src="assets/js/app.js?v=0.34.1"></script>
+<script type="module">
+import {createApp, ref, onMounted, onUnmounted} from 'https://cdn.jsdelivr.net/npm/vue@3.5.13/dist/vue.esm-browser.prod.js';
+const ReleaseBadge={setup(){const online=ref(navigator.onLine);const sync=()=>{online.value=navigator.onLine};onMounted(()=>{window.addEventListener('online',sync);window.addEventListener('offline',sync)});onUnmounted(()=>{window.removeEventListener('online',sync);window.removeEventListener('offline',sync)});return{online}},template:'<span>IMED Manager 2.0 · Vue | {{ online ? "آنلاین" : "آفلاین" }}</span>'};
+createApp(ReleaseBadge).mount('#vue-release');
+</script>
 </body>
 </html>
-
-[executed on device: DESKTOP-952BNEM (1ab01b8b-aeba-4477-a242-c078e2400c8d)]
