@@ -2,6 +2,21 @@
 
 All notable user-facing changes are recorded here. Versions follow the policy in [VERSIONING.md](VERSIONING.md).
 
+## [Tampermonkey 2.44] - 2026-12-01
+
+### Added
+- Original IMED TypeID=2 userscript gets a document-number lookup Helper and a local-only import of fiscal-period invoice index.
+- Sorts invoice candidates by full Persian/Jalali sale date from fiscal period 97 to 405; distinguishes 403-1 and 403-2.
+- Supports copyable original-form fields and multiple positive InventoryIDs per IRC, without inventing a university or unit rate.
+- Preserves hospital-only TypeID=2 filtering in the executable queue; pharmacy names are excluded from automatic TypeID=2 categorization.
+
+### Safety and validation
+- Automatic form-action button appears only when a strong match also has positive-price and authorized inventory overlap in embedded invoice data.
+- Supports temporary draft preparation; no final IMED issue/attestation is automatic.
+- Fiscal/date and document helper tests plus userscript Syntax checks run in GitHub CI.
+- The private 914-invoice Type2 index is not committed to this public repository; one-time local JSON import is required.
+- No live IMED end-to-end registration test was completed in this change.
+
 ## [0.33.0] - 2026-11-28
 
 ### Changed
