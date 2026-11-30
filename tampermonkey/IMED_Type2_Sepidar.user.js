@@ -694,7 +694,11 @@
         const info=document.createElement('div');info.textContent='IRC: '+e.doc[1]+' | کد انبار: '+e.doc[5].map(x=>x[0]+'('+x[1]+')').join('، ');
         item.append(info);
         item.append(btn('کپی فیلدها',async()=>{msg(await helperCopy(helperCopyText(e))?'اطلاعات '+e.key+' کپی شد':'کپی خودکار ممکن نشد؛ متن در Console چاپ شد');console.info(helperCopyText(e));}));
-        if(e.evidence>=2)item.append(btn('کمک به تکمیل فرم',()=>{const out=helperStart(e);msg('شروع '+e.key+': '+String(out).slice(0,100));}));
+        const storedInvoice=EMBEDDED.find(g=>invoiceKeyOf(g)===e.key&&sourceDate(g.date)===e.date);
+        const canStart=e.evidence>=2 && !!storedInvoice && storedInvoice.rows.some(r=>
+          r.irc===e.doc[1] && r.ids?.some(id=>e.doc[5].some(v=>v[0]===id)) &&
+          Number.isSafeInteger(r.quantity)&&r.quantity>0&&Number.isSafeInteger(r.price)&&r.price>0);
+        if(canStart)item.append(btn('کمک به تکمیل فرم',()=>{const out=helperStart(e);msg('شروع '+e.key+': '+String(out).slice(0,100));}));
         results.append(item);
       }
       if(rows.length>maxShown){const extra=document.createElement('div');extra.textContent='تعداد نتایج زیاد است؛ لطفاً سند مشخص‌تری انتخاب کنید.';results.append(extra);}
