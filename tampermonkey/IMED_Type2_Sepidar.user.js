@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name IMED Type 2 Sepidar
 // @namespace https://github.com/mahdi2028git/imed-manager
-// @version 2.44
+// @version 2.45
 // @description Type-2 document lookup helper, chronological fiscal invoices, safe copy/import; temporary save only
 // @description Chronological fiscal-period invoice queue (97 to 405), reviewed IMED draft only, no final issue
 // @updateURL https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Type2_Sepidar.user.js
@@ -720,17 +720,40 @@
     if(helperData())msg('فاکتورهای بیمارستانی بارگذاری شده‌اند. شماره سند آیمد را وارد کنید.');
     else msg('فایل داده Type2 را یک‌بار بارگذاری کنید.');
   };
-  window.IMED={batchStart,batchStop,batchStatus,batchTick,receiverStep,repairDraft,resume,batchAudit,queue,list,review,helperImport,helperQueue,helperFindDocument,helperCopyText,
+  // FIFO virtual-stock preview. Ledger is committed only after verified temporary save.
+  const FIFO_LEDGER_KEY='IMED.virtual-stock.fifo.confirmed.v1';
+  const fifoLedger=()=>{try{return JSON.parse(localStorage.getItem(FIFO_LEDGER_KEY)||'{}')}catch{return {}}};
+  const fifoPreview=(quantity,candidates)=>{
+    const qty=Number(quantity), ledger=fifoLedger();
+    if(!Number.isSafeInteger(qty)||qty<=0)throw Error('Quantity must be a positive integer');
+    const rows=(Array.isArray(candidates)?candidates:plan().candidates).map(x=>({
+      ...x,id:String(x.id??''),remaining:Math.max(0,Number(x.remaining||0)-Number(ledger[String(x.id)]||0))
+    })).filter(x=>x.id&&Number.isSafeInteger(x.remaining)&&x.remaining>0)
+      .sort((a,b)=>a.id.localeCompare(b.id,'en',{numeric:true}));
+    let left=qty;const allocations=[];
+    for(const row of rows){if(left<=0)break;const take=Math.min(left,row.remaining);allocations.push({virtualStockCode:row.id,quantity:take,remainingAfter:row.remaining-take});left-=take}
+    return {requested:qty,allocated:qty-left,unallocated:left,allocations,verified:false};
+  };
+  const fifoConfirm=(allocations,verification)=>{
+    if(verification!=='TEMP_SAVE_VERIFIED')throw Error('Verify successful temporary save before confirming stock consumption');
+    if(!Array.isArray(allocations)||!allocations.length)throw Error('No allocations');
+    const ledger=fifoLedger();
+    for(const a of allocations){const id=String(a.virtualStockCode||'');const q=Number(a.quantity);if(!id||!Number.isSafeInteger(q)||q<=0)throw Error('Invalid allocation');ledger[id]=(ledger[id]||0)+q}
+    localStorage.setItem(FIFO_LEDGER_KEY,JSON.stringify(ledger));
+    return ledger;
+  };
+  window.IMED={fifoPreview,fifoLedger,fifoConfirm,batchStart,batchStop,batchStatus,batchTick,receiverStep,repairDraft,resume,batchAudit,queue,list,review,helperImport,helperQueue,helperFindDocument,helperCopyText,
     fiscalKey:invoiceKeyOf,fiscalPeriod:fiscalPeriodOf,saleDateReview,load,loadText,loadInvoice:(no,date)=>load({no,date}),plan,unitRials,status:()=>state?.temporalPolicyVersion!==2?{stage:'old-state-blocked'}:state?.tempSave?state.tempSave:state.finished?{stage:'filled'}:state.lines.some(x=>!x.ids?.length)?{stage:'no-date-valid-stock',lines:state.lines}:plan(),temporaryStatus,retryTemporary,recoverMissingDraft,search,add,fill,diagnose,retryAuto,checkboxes:checkboxReport,selectInventory,allocation:()=>{const l=selected();const a=allocate(plan().candidates,l.quantity);console.table(a);return a;}};
   // Mobile-friendly controls: no developer console required; no final issue action.
   const mobileControls=()=>{
     if(document.getElementById('imed-mobile-controls-v240'))return;
     const panel=document.createElement('div');panel.id='imed-mobile-controls-v240';
     panel.style.cssText='position:fixed;bottom:12px;right:12px;z-index:2147483647;background:#172338;color:white;padding:10px;border-radius:10px;box-shadow:0 2px 14px #0008;max-width:230px;font:13px sans-serif;direction:rtl';
-    const title=document.createElement('div');title.textContent='IMED v2.44 — به ترتیب تاریخ';panel.append(title);
+    const title=document.createElement('div');title.textContent='IMED v2.45 — به ترتیب تاریخ';panel.append(title);
     const output=document.createElement('div');output.style.cssText='margin:6px 0;max-height:90px;overflow:auto;white-space:pre-wrap';output.textContent='بدون صدور نهایی';panel.append(output);
     const action=(label,fn)=>{const b=document.createElement('button');b.textContent=label;b.type='button';b.style.cssText='margin:3px;padding:6px;border-radius:6px';b.onclick=()=>{try{const value=fn();output.textContent=typeof value==='string'?value:JSON.stringify(value).slice(0,300)}catch(e){output.textContent='خطا: '+e.message;console.error(e)}};panel.append(b)};
     action('وضعیت',()=>IMED.status());
+    action('پیشنهاد کد FIFO',()=>{const p=IMED.plan();const q=Number(p?.quantity||p?.selected?.quantity||0);if(!q)throw Error('ابتدا فاکتور و ردیف کالا را انتخاب کن');const x=IMED.fifoPreview(q,p.candidates);console.table(x.allocations);return x});
     action('شروع دسته‌ای',()=>IMED.batchStart());
     action('توقف دسته‌ای',()=>IMED.batchStop());
     action('وضعیت دسته‌ای',()=>IMED.batchStatus());
@@ -745,13 +768,13 @@
     const d=diagnose();
     installType2Helper();
     if(!correctPage() || !d.ircField || !d.searchButton || !d.form) {
-      console.warn('IMED v2.44 loaded; page controls not ready. No operation performed. Run IMED.diagnose().');
+      console.warn('IMED v2.45 loaded; page controls not ready. No operation performed. Run IMED.diagnose().');
       return;
     }
     if(state?.lines?.length) console.info('IMED: Existing invoice state preserved. No automatic resume on page load; inspect status before continuing.');
     else { batchAudit(); console.info('IMED: preflight only; date and duplicate checks disabled; no automatic submission.'); }
   };
   if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',()=>{mobileControls();boot()},{once:true}); else {mobileControls();boot();}
-  return 'IMED v2.44 installed (see diagnostics)';
+  return 'IMED v2.45 installed (see diagnostics)';
 })()
 ;
