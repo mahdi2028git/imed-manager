@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name IMED Type 2 Sepidar
 // @namespace https://github.com/mahdi2028git/imed-manager
-// @version 2.66
+// @version 2.67
 // @description Type-2 document lookup helper, chronological fiscal invoices, safe copy/import; temporary save only
 // @description Chronological fiscal-period invoice queue (97 to 405), reviewed IMED draft only, no final issue
 // @updateURL https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Type2_Sepidar.user.js
@@ -630,7 +630,20 @@
     if(state?.tempSave){b.running=false;b.stage='awaiting-server-save-verification';b.pendingInvoice=state.tempSave.invoice;batchWrite(b);return b}
     if(state?.lines?.length){
       if(state.temporalPolicyVersion!==2){b.running=false;b.stage='old-state-blocked';batchWrite(b);return b}
-      try{const result=resume();b.stage='invoice-in-progress';b.lastResult=String(result).slice(0,160);batchWrite(b);return b}
+      try{const result=resume();
+        if(result==='No available stock.'){
+          if(draft().length || found().some(x=>x.box.checked) || norm($('txt_InvoiceNo')?.value)){
+            b.running=false;b.stage='manual-review-existing-form';b.lastResult='No stock, but form is not empty';batchWrite(b);return b;
+          }
+          const invoice=state.invoice||{}, key=invoice.key||invoiceKeyOf(state.lines[0])||b.current?.key||'unknown';
+          const item=priorityQueue().find(x=>x.key===key);
+          b.processed.push({key,no:invoice.no||state.lines[0]?.no,date:invoice.date||state.lines[0]?.date,stage:'skipped-no-available-stock',skippedLines:state.skipped||[]});
+          if(item){const position=priorityQueue().findIndex(x=>x.key===key);b.cursor=Math.max(b.cursor,position+1);}
+          sessionStorage.setItem(KEY+'.no-stock.'+Date.now(),JSON.stringify(state));
+          state=null;save();delete b.current;b.stage='skipped-no-available-stock';b.lastResult='No available stock; advancing';batchWrite(b);
+          return batchTick();
+        }
+        b.stage='invoice-in-progress';b.lastResult=String(result).slice(0,160);batchWrite(b);return b}
       catch(e){b.running=false;b.stage='error';b.error=String(e.message);batchWrite(b);return b}
     }
     const q=priorityQueue();
@@ -856,7 +869,7 @@
     const panel=document.createElement('div');panel.id='imed-mobile-controls-v240';
     panel.style.cssText='position:fixed;bottom:8px;right:8px;z-index:2147483647;background:#172338;color:white;padding:8px;border-radius:12px;box-shadow:0 2px 14px #0008;width:min(290px,calc(100vw - 24px));font:13px sans-serif;direction:rtl';
     const bar=document.createElement('div');bar.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:8px';
-    const title=document.createElement('span');title.textContent='IMED v2.66 | فروش سپیدار';
+    const title=document.createElement('span');title.textContent='IMED v2.67 | فروش سپیدار';
     const toggle=document.createElement('button');toggle.type='button';toggle.textContent='−';toggle.setAttribute('aria-label','جمع کردن پنل');
     toggle.style.cssText='background:#fff;color:#172338;border:0;border-radius:7px;padding:4px 10px;font-size:18px';
     bar.append(title,toggle);panel.append(bar);
