@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name IMED Type 2 Sepidar
 // @namespace https://github.com/mahdi2028git/imed-manager
-// @version 2.51
+// @version 2.52
 // @description Type-2 document lookup helper, chronological fiscal invoices, safe copy/import; temporary save only
 // @description Chronological fiscal-period invoice queue (97 to 405), reviewed IMED draft only, no final issue
 // @updateURL https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Type2_Sepidar.user.js
@@ -535,7 +535,7 @@
   const batchStatus=()=>batchRead()||{stage:'not-started'};
   const batchStop=()=>{const b=batchRead();if(b){b.running=false;b.stage='paused';batchWrite(b)}return batchStatus()};
   const batchStart=()=>{
-    fail('ثبت دسته‌ای موقتاً متوقف است: صف قدیمی و فهرست ۱۴۱ فاکتوری هنوز با وضعیت ثبت واقعی و ردیف‌های قیمت/تعداد تطبیق داده نشده‌اند.');
+    // PDF ledger is authoritative; previously user-confirmed invoices are excluded.
     check();
     if(state?.lines?.length||draft().length||found().some(x=>x.box.checked))fail('Existing invoice/draft must be reconciled before batch start; nothing cleared.');
     const existing=batchRead();if(existing?.running)fail('Batch already running');
@@ -550,11 +550,11 @@
       try{const result=resume();b.stage='invoice-in-progress';b.lastResult=String(result).slice(0,160);batchWrite(b);return b}
       catch(e){b.running=false;b.stage='error';b.error=String(e.message);batchWrite(b);return b}
     }
-    const q=queue();
+    const q=unifiedQueue().filter(x=>!x.registered);
     while(b.cursor<q.length){
       const item=q[b.cursor++];
       if(b.processed.some(x=>x.key===item.key||(x.no===item.no&&x.date===item.date)))continue;
-      if(!item.rows){b.processed.push({...item,stage:'skipped-no-date-valid-stock-or-IRC'});batchWrite(b);continue}
+      if(item.referenceOnly || !item.rows || item.index===null){b.processed.push({...item,stage:'skipped-no-exact-matched-source-lines'});batchWrite(b);continue}
       batchWrite(b);
       try{
         const result=load(item.index);
@@ -766,7 +766,7 @@
     if(document.getElementById('imed-mobile-controls-v240'))return;
     const panel=document.createElement('div');panel.id='imed-mobile-controls-v240';
     panel.style.cssText='position:fixed;bottom:12px;right:12px;z-index:2147483647;background:#172338;color:white;padding:10px;border-radius:10px;box-shadow:0 2px 14px #0008;max-width:230px;font:13px sans-serif;direction:rtl';
-    const title=document.createElement('div');title.textContent='IMED v2.51 — کنترل موبایل';panel.append(title);
+    const title=document.createElement('div');title.textContent='IMED v2.52 — کنترل موبایل';panel.append(title);
     const output=document.createElement('div');output.style.cssText='margin:6px 0;max-height:90px;overflow:auto;white-space:pre-wrap';output.textContent='بدون صدور نهایی';panel.append(output);
     const action=(label,fn)=>{const b=document.createElement('button');b.textContent=label;b.type='button';b.style.cssText='margin:3px;padding:8px;border-radius:6px;background:#f8fafc;color:#142238;border:1px solid #cbd5e1;font-weight:600;cursor:pointer';b.onclick=()=>{try{const value=fn();output.textContent=typeof value==='string'?value:JSON.stringify(value).slice(0,300)}catch(e){output.textContent='خطا: '+e.message;console.error(e)}};panel.append(b)};
     action('وضعیت',()=>IMED.status());
@@ -794,6 +794,6 @@
     else { batchAudit(); console.info('IMED: preflight only; date and duplicate checks disabled; no automatic submission.'); }
   };
   if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',()=>{mobileControls();boot()},{once:true}); else {mobileControls();boot();}
-  return 'IMED v2.51 installed (embedded reference data, compact mobile panel)';
+  return 'IMED v2.52 installed (embedded reference data, compact mobile panel)';
 })()
 ;
