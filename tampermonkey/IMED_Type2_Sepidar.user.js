@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name IMED Type 2 Sepidar
 // @namespace https://github.com/mahdi2028git/imed-manager
-// @version 2.68
+// @version 2.69
 // @description Type-2 document lookup helper, chronological fiscal invoices, safe copy/import; temporary save only
 // @description Chronological fiscal-period invoice queue (97 to 405), reviewed IMED draft only, no final issue
 // @updateURL https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Type2_Sepidar.user.js
@@ -548,13 +548,28 @@
   // Private priority order is imported locally; never commit customer/invoice details to this public repository.
   const BUILTIN_PDF_PRIORITY = [["1228","1403/09/29",158070],["1280","1403/10/08",150000],["1257","1403/10/03",131440],["1426","1403/11/21",111000],["1279","1403/10/08",97500],["1300","1403/10/12",90000],["128","1402/02/30",84400],["1668","1404/02/18",81070],["1281","1403/10/08",71500],["1229","1403/09/29",60430],["522","1403/05/17",58600],["1256","1403/10/03",54080],["844","1403/07/15",49000],["1254","1403/10/03",48550],["1258","1403/10/03",45600]]; // First 15 high-impact PDF candidates; rest of embedded ledger retained
   const PRIORITY_KEY='IMED.priority.bridge.review.v2';
+  const PDF_ORDER_KEY='IMED.pdf.exact-order.v269';
+  const pdfOrder=()=>{try{const x=JSON.parse(localStorage.getItem(PDF_ORDER_KEY)||'[]');return Array.isArray(x)?x:[]}catch{return []}};
+  const importPdfOrder=(raw)=>{
+    const x=typeof raw==='string'?JSON.parse(raw):raw;
+    const keys=x?.invoiceKeys;
+    if(!Array.isArray(keys)||keys.length<1||keys.length>2000||new Set(keys).size!==keys.length||
+      keys.some(k=>typeof k!=='string'||!/^((97|98|99)|(400|401|402|404|405)|(403-[12]))_\d+$/.test(k)))
+      fail('Invalid PDF invoice-order JSON');
+    localStorage.setItem(PDF_ORDER_KEY,JSON.stringify(keys));
+    return {imported:keys.length,first:keys[0]};
+  };
   const priorityQueue=()=>{
     let entries=[];
     try{entries=JSON.parse(localStorage.getItem(PRIORITY_KEY)||'[]')}catch(e){console.warn('Invalid priority JSON',e)}
     if(!Array.isArray(entries))entries=[];
     const builtIn=new Map(BUILTIN_PDF_PRIORITY.map(([no,date,qty])=>[no+'|'+date,qty]));
     const priorities=new Map(entries.filter(x=>x&&typeof x.key==='string'&&Number.isSafeInteger(Number(x.proposedQuantity))&&Number(x.proposedQuantity)>0).map(x=>[x.key,Number(x.proposedQuantity)]));
-    return unifiedQueue().filter(x=>!x.registered).sort((a,b)=>(priorities.get(b.key)||builtIn.get(String(b.no)+'|'+String(b.date))||0)-(priorities.get(a.key)||builtIn.get(String(a.no)+'|'+String(a.date))||0)||String(a.date).localeCompare(String(b.date))||String(a.key).localeCompare(String(b.key)));
+    const pdf=pdfOrder(),ranks=new Map(pdf.map((k,i)=>[k,i]));
+    return unifiedQueue().filter(x=>!x.registered).sort((a,b)=>pdf.length?
+      (ranks.has(a.key)?ranks.get(a.key):Number.MAX_SAFE_INTEGER)-(ranks.has(b.key)?ranks.get(b.key):Number.MAX_SAFE_INTEGER)||
+      String(a.date).localeCompare(String(b.date)):
+      (priorities.get(b.key)||builtIn.get(String(b.no)+'|'+String(b.date))||0)-(priorities.get(a.key)||builtIn.get(String(a.no)+'|'+String(a.date))||0)||String(a.date).localeCompare(String(b.date))||String(a.key).localeCompare(String(b.key)));
   };
   const importPriority=raw=>{
     const entries=JSON.parse(raw);
@@ -616,6 +631,7 @@
   };
   const batchStop=()=>{const b=batchRead();if(b){b.running=false;b.stage='paused';batchWrite(b)}return batchStatus()};
   const batchStart=()=>{
+    if(!pdfOrder().length)fail('ابتدا فایل JSON ترتیب فاکتورهای PDF را از پنل بارگذاری کنید.');
     check();
     const existing=batchRead();
     if(existing?.running)fail('Batch already running');
@@ -884,7 +900,7 @@
     const panel=document.createElement('div');panel.id='imed-mobile-controls-v240';
     panel.style.cssText='position:fixed;bottom:8px;right:8px;z-index:2147483647;background:#172338;color:white;padding:8px;border-radius:12px;box-shadow:0 2px 14px #0008;width:min(290px,calc(100vw - 24px));font:13px sans-serif;direction:rtl';
     const bar=document.createElement('div');bar.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:8px';
-    const title=document.createElement('span');title.textContent='IMED v2.68 | فروش سپیدار';
+    const title=document.createElement('span');title.textContent='IMED v2.69 | فروش سپیدار';
     const toggle=document.createElement('button');toggle.type='button';toggle.textContent='−';toggle.setAttribute('aria-label','جمع کردن پنل');
     toggle.style.cssText='background:#fff;color:#172338;border:0;border-radius:7px;padding:4px 10px;font-size:18px';
     bar.append(title,toggle);panel.append(bar);
@@ -893,6 +909,10 @@
     const output=document.createElement('div');output.style.cssText='margin:7px 0;max-height:70px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px';output.textContent='آماده بررسی فروش سپیدار';content.append(output);
     const buttons=document.createElement('div');buttons.style.cssText='display:grid;grid-template-columns:1fr 1fr;gap:5px';content.append(buttons);
     const action=(label,fn)=>{const b=document.createElement('button');b.textContent=label;b.type='button';b.style.cssText='padding:8px 4px;border-radius:7px;background:#f8fafc;color:#142238;border:1px solid #cbd5e1;font:600 12px sans-serif;cursor:pointer';b.onclick=()=>{try{const value=fn();output.textContent=typeof value==='string'?value:JSON.stringify(value).slice(0,240)}catch(e){output.textContent='خطا: '+e.message;console.error(e)}};buttons.append(b)};
+    const upload=document.createElement('input');upload.type='file';upload.accept='.json,application/json';upload.style.cssText='width:100%;margin:6px 0;color:white;font:12px sans-serif';
+    upload.setAttribute('aria-label','بارگذاری ترتیب فاکتورها از PDF');
+    upload.onchange=async()=>{try{const file=upload.files?.[0];if(!file)return;const result=importPdfOrder(await file.text());output.textContent='ترتیب PDF بارگذاری شد: '+result.imported+' فاکتور؛ اولین: '+result.first;}catch(e){output.textContent='خطای فایل ترتیب PDF: '+e.message;}};
+    content.insertBefore(upload,buttons);
     action('▶ شروع',()=>IMED.batchStart());
     action('■ توقف',()=>IMED.batchStop());
     action('ادامه',()=>IMED.resume());
