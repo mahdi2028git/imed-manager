@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name IMED Type 2 Sepidar
 // @namespace https://github.com/mahdi2028git/imed-manager
-// @version 2.54
+// @version 2.55
 // @description Type-2 document lookup helper, chronological fiscal invoices, safe copy/import; temporary save only
 // @description Chronological fiscal-period invoice queue (97 to 405), reviewed IMED draft only, no final issue
 // @updateURL https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Type2_Sepidar.user.js
@@ -455,7 +455,15 @@
     state.completed ??= []; state.skipped ??= [];
     const rows=draft();
     const known=[...state.completed.flatMap(x=>x.alloc),...(state.approval?.alloc||[])];
-    if(rows.some(r=>!known.some(x=>x.id===r.id&&x.irc===r.irc)))fail('Unexpected existing draft; no overwrite.');
+    // Recover an existing row only if it uniquely matches the current source line.
+    const unknown=rows.filter(r=>!known.some(x=>String(x.id)===String(r.id)&&String(x.irc)===String(r.irc)));
+    if(unknown.length){
+      const l=state.lines[state.index];
+      if(!l||state.approval||unknown.length!==1||!l.ids.map(String).includes(String(unknown[0].id))||String(l.irc)!==String(unknown[0].irc)||!Number.isSafeInteger(l.quantity)||l.quantity<=0||unknown[0].remaining<l.quantity||!Number.isSafeInteger(l.rawPrice)||l.rawPrice<=0||norm($('txt_InvoiceNo')?.value)&&norm($('txt_InvoiceNo')?.value)!==l.no)fail('Unexpected existing draft; no overwrite. Inventory: '+unknown.map(r=>r.id+'/'+r.irc).join(', '));
+      const r=unknown[0];
+      if((num(r.qty.value)>0&&num(r.qty.value)!==l.quantity)||(num(r.price.value)>0&&num(r.price.value)!==l.rawPrice))fail('Existing draft quantity or price differs; no overwrite.');
+      state.approval={index:state.index,irc:l.irc,alloc:[{id:r.id,irc:r.irc,quantity:l.quantity,price:l.rawPrice}]};save();return resume();
+    }
     if(state.index>=state.lines.length){
       const first=state.lines[0], form=document.getElementById('aspnetForm');
       const invoice=$('txt_InvoiceNo'),date=$('Date_InvoiceDate');
@@ -767,7 +775,7 @@
     if(document.getElementById('imed-mobile-controls-v240'))return;
     const panel=document.createElement('div');panel.id='imed-mobile-controls-v240';
     panel.style.cssText='position:fixed;bottom:12px;right:12px;z-index:2147483647;background:#172338;color:white;padding:10px;border-radius:10px;box-shadow:0 2px 14px #0008;max-width:230px;font:13px sans-serif;direction:rtl';
-    const title=document.createElement('div');title.textContent='IMED v2.54 — کنترل موبایل';panel.append(title);
+    const title=document.createElement('div');title.textContent='IMED v2.55 — کنترل موبایل';panel.append(title);
     const output=document.createElement('div');output.style.cssText='margin:6px 0;max-height:90px;overflow:auto;white-space:pre-wrap';output.textContent='بدون صدور نهایی';panel.append(output);
     const action=(label,fn)=>{const b=document.createElement('button');b.textContent=label;b.type='button';b.style.cssText='margin:3px;padding:8px;border-radius:6px;background:#f8fafc;color:#142238;border:1px solid #cbd5e1;font-weight:600;cursor:pointer';b.onclick=()=>{try{const value=fn();output.textContent=typeof value==='string'?value:JSON.stringify(value).slice(0,300)}catch(e){output.textContent='خطا: '+e.message;console.error(e)}};panel.append(b)};
     action('وضعیت',()=>IMED.status());
@@ -798,6 +806,6 @@
     else { batchAudit(); console.info('IMED: preflight only; date and duplicate checks disabled; no automatic submission.'); }
   };
   if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',()=>{mobileControls();boot()},{once:true}); else {mobileControls();boot();}
-  return 'IMED v2.54 installed (embedded reference data, compact mobile panel)';
+  return 'IMED v2.55 installed (embedded reference data, compact mobile panel)';
 })()
 ;
