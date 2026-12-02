@@ -3,15 +3,15 @@
 export function validateInvoice(invoice) {
   const errors = [];
   if (!invoice || typeof invoice !== 'object') return ['INVALID_INVOICE'];
-  if (!/^\\d+$/.test(String(invoice.invoice ?? ''))) errors.push('INVOICE_NUMBER');
-  if (!/^\\d{4}\\/\\d{2}\\/\\d{2}$/.test(String(invoice.date ?? ''))) errors.push('INVOICE_DATE');
+  if (!/^\d+$/.test(String(invoice.invoice ?? ''))) errors.push('INVOICE_NUMBER');
+  if (!/^\d{4}\/\d{2}\/\d{2}$/.test(String(invoice.date ?? ''))) errors.push('INVOICE_DATE');
   if (!invoice.period) errors.push('FISCAL_PERIOD');
   if (!invoice.university) errors.push('UNIVERSITY');
   if (!invoice.hospital && !invoice.receiver) errors.push('RECEIVER');
   if (!Array.isArray(invoice.items) || !invoice.items.length) errors.push('NO_LINES');
   for (const [i, line] of (invoice.items || []).entries()) {
-    if (!/^\\d{16}$/.test(String(line.irc ?? ''))) errors.push('IRC:' + i);
-    if (!/^\\d+$/.test(String(line.inventory_id ?? ''))) errors.push('INVENTORY_ID:' + i);
+    if (!/^\d{16}$/.test(String(line.irc ?? ''))) errors.push('IRC:' + i);
+    if (!/^\d+$/.test(String(line.inventory_id ?? ''))) errors.push('INVENTORY_ID:' + i);
     if (!Number.isSafeInteger(Number(line.qty)) || Number(line.qty) <= 0) errors.push('QUANTITY:' + i);
     if (!Number.isSafeInteger(Number(line.imed_unit_rials)) || Number(line.imed_unit_rials) <= 0) errors.push('RIAL_PRICE:' + i);
     if (!Number.isSafeInteger(Number(line.remaining)) || Number(line.remaining) < Number(line.qty)) errors.push('STOCK:' + i);
