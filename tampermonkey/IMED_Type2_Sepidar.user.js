@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name IMED Type 2 Sepidar
 // @namespace https://github.com/mahdi2028git/imed-manager
-// @version 2.58
+// @version 2.59
 // @description Type-2 document lookup helper, chronological fiscal invoices, safe copy/import; temporary save only
 // @description Chronological fiscal-period invoice queue (97 to 405), reviewed IMED draft only, no final issue
 // @updateURL https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Type2_Sepidar.user.js
@@ -111,6 +111,7 @@
   const selected = () => {if(!state?.lines?.length) fail('Run IMED.load() first.');return state.lines[state.index];};
   // Never trust an approval or cached candidate list from earlier releases.
   const temporalGuard = (l=selected()) => {
+    if(sourceDate(l.date).startsWith('1405/'))fail('1405: exact invoice/inventory reconciliation pending; draft blocked.');
     if(state?.temporalPolicyVersion!==2)fail('OLD STATE BLOCKED: load the date-safe JSON using IMED.load() after reviewing the old draft.');
     const date=sourceDate(l.date);
     if(!date||!l.ids?.length||!ircOK(l.irc))fail('Invalid invoice date, IRC or inventory IDs.');
@@ -232,6 +233,7 @@
       fail('Use period_invoice, e.g. 97_382 or 403-2_74 (a bare invoice number is ambiguous).');
     if(matches.length!==1||!matches[0])return list();
     const g=matches[0]; if(!g.rows.length)fail('Source invoice lines missing.');
+    if(sourceDate(g.date).startsWith('1405/'))fail('1405: exact invoice/inventory reconciliation pending; draft blocked.');
     if(!isType2Hospital(g.customer))fail('TypeID=2 only: hospital recipient could not be established.');
     const lines=[];
     for(const r of g.rows.filter(r=>POSITIVE_IRCS.has(r.irc)&&r.ids.length)){
@@ -563,6 +565,7 @@
     while(b.cursor<q.length){
       const item=q[b.cursor++];
       if(b.processed.some(x=>x.key===item.key||(x.no===item.no&&x.date===item.date)))continue;
+      if(sourceDate(item.date).startsWith('1405/')){b.processed.push({...item,stage:'skipped-1405-pending-reconciliation'});batchWrite(b);continue;}
       if(item.referenceOnly || !item.rows || item.index===null){b.processed.push({...item,stage:'skipped-no-exact-matched-source-lines'});batchWrite(b);continue}
       batchWrite(b);
       try{
@@ -768,18 +771,20 @@
     localStorage.setItem(FIFO_LEDGER_KEY,JSON.stringify(ledger));
     return ledger;
   };
-  window.IMED={pdfLedger,unifiedQueue,fifoPreview,fifoLedger,fifoConfirm,batchStart,batchStop,batchStatus,batchTick,receiverStep,repairDraft,resume,batchAudit,queue,list,review,helperImport,helperQueue,helperFindDocument,helperCopyText,
+  const reconciliation1405=()=>({snapshot:'2026-12-02',inventoryCount:64,ircCount:34,remaining:562529,confirmedOutgoingDocuments:8,confirmedOutgoingQuantity:722,unresolvedInventoryIds:['2190574','2075943','1974518','1974517'],status:'REVIEW_ONLY',report:'https://chatgpt.com/space/page_a8a57509fdfc81918e4b5a0929db3443'});
+  window.IMED={reconciliation1405,pdfLedger,unifiedQueue,fifoPreview,fifoLedger,fifoConfirm,batchStart,batchStop,batchStatus,batchTick,receiverStep,repairDraft,resume,batchAudit,queue,list,review,helperImport,helperQueue,helperFindDocument,helperCopyText,
     fiscalKey:invoiceKeyOf,fiscalPeriod:fiscalPeriodOf,saleDateReview,load,loadText,loadInvoice:(no,date)=>load({no,date}),plan,unitRials,status:()=>!state?.lines?.length?{stage:'not-started'}:state?.temporalPolicyVersion!==2?{stage:'old-state-blocked'}:state?.tempSave?state.tempSave:state.finished?{stage:'filled'}:state.lines.some(x=>!x.ids?.length)?{stage:'no-date-valid-stock',lines:state.lines}:plan(),temporaryStatus,retryTemporary,recoverMissingDraft,search,add,fill,diagnose,retryAuto,checkboxes:checkboxReport,selectInventory,allocation:()=>{const l=selected();const a=allocate(plan().candidates,l.quantity);console.table(a);return a;}};
   // Mobile-friendly controls: no developer console required; no final issue action.
   const mobileControls=()=>{
     if(document.getElementById('imed-mobile-controls-v240'))return;
     const panel=document.createElement('div');panel.id='imed-mobile-controls-v240';
     panel.style.cssText='position:fixed;bottom:12px;right:12px;z-index:2147483647;background:#172338;color:white;padding:10px;border-radius:10px;box-shadow:0 2px 14px #0008;max-width:230px;font:13px sans-serif;direction:rtl';
-    const title=document.createElement('div');title.textContent='IMED v2.58 — کنترل موبایل';panel.append(title);
+    const title=document.createElement('div');title.textContent='IMED v2.59 — کنترل موبایل';panel.append(title);
     const output=document.createElement('div');output.style.cssText='margin:6px 0;max-height:90px;overflow:auto;white-space:pre-wrap';output.textContent='بدون صدور نهایی';panel.append(output);
     const action=(label,fn)=>{const b=document.createElement('button');b.textContent=label;b.type='button';b.style.cssText='margin:3px;padding:8px;border-radius:6px;background:#f8fafc;color:#142238;border:1px solid #cbd5e1;font-weight:600;cursor:pointer';b.onclick=()=>{try{const value=fn();output.textContent=typeof value==='string'?value:JSON.stringify(value).slice(0,300)}catch(e){output.textContent='خطا: '+e.message;console.error(e)}};panel.append(b)};
     action('وضعیت',()=>IMED.status());
-    action('پیشنهاد کد FIFO',()=>{const p=IMED.plan();const q=Number(p?.quantity||p?.selected?.quantity||0);if(!q)throw Error('ابتدا فاکتور و ردیف کالا را انتخاب کن');const x=IMED.fifoPreview(q,p.candidates);console.table(x.allocations);return x});
+    action('گزارش ۱۴۰۵',()=>{const r=IMED.reconciliation1405();console.table(r);return '۶۴ کد انبار؛ تطبیق فاکتور در انتظار بررسی؛ ثبت خودکار ۱۴۰۵ متوقف است';});
+    action('پیشنهاد کد FIFO',()=>{const p=IMED.plan();const q=Number(p?.line?.quantity||0);if(!q)throw Error('ابتدا فاکتور و ردیف کالا را انتخاب کن');const x=IMED.fifoPreview(q,p.candidates);console.table(x.allocations);return x});
     action('شروع خودکار',()=>IMED.batchStart());
     action('توقف دسته‌ای',()=>IMED.batchStop());
     action('وضعیت دسته‌ای',()=>IMED.batchStatus());
@@ -806,6 +811,6 @@
     else { batchAudit(); console.info('IMED: preflight only; date and duplicate checks disabled; no automatic submission.'); }
   };
   if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',()=>{mobileControls();boot()},{once:true}); else {mobileControls();boot();}
-  return 'IMED v2.58 installed (embedded reference data, compact mobile panel)';
+  return 'IMED v2.59 installed (embedded reference data, compact mobile panel)';
 })()
 ;
