@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name IMED Type 2 Sepidar
 // @namespace https://github.com/mahdi2028git/imed-manager
-// @version 2.65
+// @version 2.66
 // @description Type-2 document lookup helper, chronological fiscal invoices, safe copy/import; temporary save only
 // @description Chronological fiscal-period invoice queue (97 to 405), reviewed IMED draft only, no final issue
 // @updateURL https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Type2_Sepidar.user.js
@@ -566,6 +566,24 @@
     return {imported:entries.length,first:priorityQueue()[0]?.key||null};
   };
 
+  // Preserve uncertain invoice evidence separately; never resubmit it during automatic continuation.
+  const UNCERTAIN_KEY='IMED.uncertain-sales.v1';
+  const quarantinePending=()=>{
+    if(!state?.tempSave)return null;
+    const pending=state.tempSave;
+    const invoice=String(pending.invoice||state.invoice?.no||state.invoice?.number||'unknown');
+    const evidence={invoice,requestedAt:pending.requestedAt||null,alloc:pending.alloc||[],savedAt:new Date().toISOString(),reason:'server-save-unverified'};
+    let entries=[];try{entries=JSON.parse(localStorage.getItem(UNCERTAIN_KEY)||'[]')}catch{}
+    if(!Array.isArray(entries))entries=[];
+    if(!entries.some(x=>x.invoice===invoice&&x.requestedAt===evidence.requestedAt))entries.push(evidence);
+    localStorage.setItem(UNCERTAIN_KEY,JSON.stringify(entries));
+    // Keep an immutable backup of the entire in-progress state for reconciliation.
+    sessionStorage.setItem(KEY+'.uncertain.'+Date.now(),JSON.stringify(state));
+    return evidence;
+  };
+  const uncertainInvoices=()=>{try{return JSON.parse(localStorage.getItem(UNCERTAIN_KEY)||'[]')}catch{return []}};
+  const isUncertainItem=item=>uncertainInvoices().some(x=>String(x.invoice)===String(item.no||item.invoice));
+  const formIsClear=()=>!draft().length&&!found().some(x=>x.box.checked)&&!norm($('txt_InvoiceNo')?.value);
   const batchStop=()=>{const b=batchRead();if(b){b.running=false;b.stage='paused';batchWrite(b)}return batchStatus()};
   const batchStart=()=>{
     check();
@@ -575,10 +593,13 @@
     const drafted=draft();
     // Never delete server-side draft rows or resend an invoice after an ambiguous save.
     if(state?.tempSave){
-      const previous=state.tempSave;
-      const b={running:false,stage:'previous-save-unverified',cursor:0,processed:[],pendingInvoice:previous.invoice||'unknown',startedAt:new Date().toISOString()};
-      batchWrite(b);
-      return {stage:'previous-save-unverified',message:'فاکتور قبلی برای جلوگیری از ثبت تکراری کنار گذاشته شد؛ وضعیت ذخیره نامشخص است. ثبت مجدد آن انجام نمی‌شود.',pendingInvoice:b.pendingInvoice};
+      const pending=quarantinePending();
+      if(!formIsClear()){
+        return {stage:'waiting-for-clear-form',pendingInvoice:pending.invoice,message:'فاکتور '+pending.invoice+' محفوظ است؛ هنوز ردیف یا شماره فاکتور در فرم آیمد باقی مانده و شروع فاکتور بعدی ایمن نیست.'};
+      }
+      state=null;save();
+      const run={running:true,stage:'running',cursor:0,processed:[],skippedUncertain:[pending.invoice],startedAt:new Date().toISOString()};
+      batchWrite(run);return batchTick();
     }
     if(drafted.length)fail('پیش‌نویس موجود در جدول آیمد ('+drafted.length+' ردیف). ابتدا وضعیت ذخیره قبلی بررسی شود؛ حذف خودکار مجاز نیست.');
     if(selected.length)fail('ردیف کالای انتخاب‌شده از قبل وجود دارد ('+selected.length+'). انتخاب فعلی حفظ شد؛ ابتدا آن را بررسی کنید.');
@@ -606,6 +627,7 @@
     while(b.cursor<q.length){
       const item=q[b.cursor++];
       if(b.processed.some(x=>x.key===item.key||(x.no===item.no&&x.date===item.date)))continue;
+      if(isUncertainItem(item)){b.processed.push({...item,stage:'skipped-unverified-prior-save'});batchWrite(b);continue;}
       if(sourceDate(item.date).startsWith('1405/')){b.processed.push({...item,stage:'skipped-1405-pending-reconciliation'});batchWrite(b);continue;}
       if(item.referenceOnly || !item.rows || item.index===null){b.processed.push({...item,stage:'skipped-no-exact-matched-source-lines'});batchWrite(b);continue}
       batchWrite(b);
@@ -821,7 +843,7 @@
     const panel=document.createElement('div');panel.id='imed-mobile-controls-v240';
     panel.style.cssText='position:fixed;bottom:8px;right:8px;z-index:2147483647;background:#172338;color:white;padding:8px;border-radius:12px;box-shadow:0 2px 14px #0008;width:min(290px,calc(100vw - 24px));font:13px sans-serif;direction:rtl';
     const bar=document.createElement('div');bar.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:8px';
-    const title=document.createElement('span');title.textContent='IMED v2.65 | فروش سپیدار';
+    const title=document.createElement('span');title.textContent='IMED v2.66 | فروش سپیدار';
     const toggle=document.createElement('button');toggle.type='button';toggle.textContent='−';toggle.setAttribute('aria-label','جمع کردن پنل');
     toggle.style.cssText='background:#fff;color:#172338;border:0;border-radius:7px;padding:4px 10px;font-size:18px';
     bar.append(title,toggle);panel.append(bar);
