@@ -584,6 +584,23 @@
   const uncertainInvoices=()=>{try{return JSON.parse(localStorage.getItem(UNCERTAIN_KEY)||'[]')}catch{return []}};
   const isUncertainItem=item=>uncertainInvoices().some(x=>String(x.invoice)===String(item.no||item.invoice));
   const formIsClear=()=>!draft().length&&!found().some(x=>x.box.checked)&&!norm($('txt_InvoiceNo')?.value);
+  // Preserve unresolved save evidence, but permit moving to a different Sepidar invoice
+  // only when the live page has no draft rows, selected inventory or entered invoice.
+  const quarantinePendingInvoice=()=>{
+    if(!state?.tempSave)return null;
+    const pending=state.tempSave;
+    if(draft().length || found().some(x=>x.box.checked) || norm($('txt_InvoiceNo')?.value))
+      fail('فرم آیمد هنوز اطلاعات دارد؛ قبل از عبور باید وضعیت فرم بررسی شود.');
+    const key='IMED.unverified.saves.v1';
+    let saved=[];try{saved=JSON.parse(localStorage.getItem(key)||'[]')}catch{}
+    if(!Array.isArray(saved))saved=[];
+    const snapshot={invoice:String(pending.invoice||state.invoice?.no||'unknown'),requestedAt:pending.requestedAt||null,alloc:pending.alloc||[],source:'unverified-temporary-save',savedAt:new Date().toISOString()};
+    if(!saved.some(x=>x.invoice===snapshot.invoice&&x.requestedAt===snapshot.requestedAt))saved.push(snapshot);
+    localStorage.setItem(key,JSON.stringify(saved));
+    sessionStorage.setItem(KEY+'.quarantine.'+Date.now(),JSON.stringify(state));
+    state=null;save();
+    return snapshot;
+  };
   const batchStop=()=>{const b=batchRead();if(b){b.running=false;b.stage='paused';batchWrite(b)}return batchStatus()};
   const batchStart=()=>{
     check();
@@ -592,15 +609,8 @@
     const selected=found().filter(x=>x.box.checked);
     const drafted=draft();
     // Never delete server-side draft rows or resend an invoice after an ambiguous save.
-    if(state?.tempSave){
-      const pending=quarantinePending();
-      if(!formIsClear()){
-        return {stage:'waiting-for-clear-form',pendingInvoice:pending.invoice,message:'فاکتور '+pending.invoice+' محفوظ است؛ هنوز ردیف یا شماره فاکتور در فرم آیمد باقی مانده و شروع فاکتور بعدی ایمن نیست.'};
-      }
-      state=null;save();
-      const run={running:true,stage:'running',cursor:0,processed:[],skippedUncertain:[pending.invoice],startedAt:new Date().toISOString()};
-      batchWrite(run);return batchTick();
-    }
+    const quarantined=state?.tempSave?quarantinePendingInvoice():null;
+    if(quarantined)console.warn('[IMED] Unverified save preserved, not retried:',quarantined);
     if(drafted.length)fail('پیش‌نویس موجود در جدول آیمد ('+drafted.length+' ردیف). ابتدا وضعیت ذخیره قبلی بررسی شود؛ حذف خودکار مجاز نیست.');
     if(selected.length)fail('ردیف کالای انتخاب‌شده از قبل وجود دارد ('+selected.length+'). انتخاب فعلی حفظ شد؛ ابتدا آن را بررسی کنید.');
     if(state?.lines?.length){
@@ -624,8 +634,11 @@
       catch(e){b.running=false;b.stage='error';b.error=String(e.message);batchWrite(b);return b}
     }
     const q=priorityQueue();
+    let unresolved=[];try{unresolved=JSON.parse(localStorage.getItem('IMED.unverified.saves.v1')||'[]')}catch{}
+    if(!Array.isArray(unresolved))unresolved=[];
     while(b.cursor<q.length){
       const item=q[b.cursor++];
+      if(unresolved.some(x=>String(x.invoice)===String(item.no))){b.processed.push({...item,stage:'skipped-unverified-prior-save'});batchWrite(b);continue;}
       if(b.processed.some(x=>x.key===item.key||(x.no===item.no&&x.date===item.date)))continue;
       if(isUncertainItem(item)){b.processed.push({...item,stage:'skipped-unverified-prior-save'});batchWrite(b);continue;}
       if(sourceDate(item.date).startsWith('1405/')){b.processed.push({...item,stage:'skipped-1405-pending-reconciliation'});batchWrite(b);continue;}
