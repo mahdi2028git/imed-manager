@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name IMED Type 2 Sepidar
 // @namespace https://github.com/mahdi2028git/imed-manager
-// @version 2.60
+// @version 2.61
 // @description Type-2 document lookup helper, chronological fiscal invoices, safe copy/import; temporary save only
 // @description Chronological fiscal-period invoice queue (97 to 405), reviewed IMED draft only, no final issue
 // @updateURL https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Type2_Sepidar.user.js
@@ -544,13 +544,15 @@
   const batchWrite=b=>sessionStorage.setItem(BATCH_KEY,JSON.stringify(b));
   const batchStatus=()=>batchRead()||{stage:'not-started'};
   // Private priority order is imported locally; never commit customer/invoice details to this public repository.
+  const BUILTIN_PDF_PRIORITY = [["1228","1403/09/29",158070],["1280","1403/10/08",150000],["1257","1403/10/03",131440],["1426","1403/11/21",111000],["1279","1403/10/08",97500],["1300","1403/10/12",90000],["128","1402/02/30",84400],["1668","1404/02/18",81070],["1281","1403/10/08",71500],["1229","1403/09/29",60430],["522","1403/05/17",58600],["1256","1403/10/03",54080],["844","1403/07/15",49000],["1254","1403/10/03",48550],["1258","1403/10/03",45600]]; // First 15 high-impact PDF candidates; rest of embedded ledger retained
   const PRIORITY_KEY='IMED.priority.bridge.review.v2';
   const priorityQueue=()=>{
     let entries=[];
     try{entries=JSON.parse(localStorage.getItem(PRIORITY_KEY)||'[]')}catch(e){console.warn('Invalid priority JSON',e)}
     if(!Array.isArray(entries))entries=[];
+    const builtIn=new Map(BUILTIN_PDF_PRIORITY.map(([no,date,qty])=>[no+'|'+date,qty]));
     const priorities=new Map(entries.filter(x=>x&&typeof x.key==='string'&&Number.isSafeInteger(Number(x.proposedQuantity))&&Number(x.proposedQuantity)>0).map(x=>[x.key,Number(x.proposedQuantity)]));
-    return unifiedQueue().filter(x=>!x.registered).sort((a,b)=>(priorities.get(b.key)||0)-(priorities.get(a.key)||0)||String(a.date).localeCompare(String(b.date))||String(a.key).localeCompare(String(b.key)));
+    return unifiedQueue().filter(x=>!x.registered).sort((a,b)=>(priorities.get(b.key)||builtIn.get(String(b.no)+'|'+String(b.date))||0)-(priorities.get(a.key)||builtIn.get(String(a.no)+'|'+String(a.date))||0)||String(a.date).localeCompare(String(b.date))||String(a.key).localeCompare(String(b.key)));
   };
   const importPriority=raw=>{
     const entries=JSON.parse(raw);
@@ -800,7 +802,7 @@
     if(document.getElementById('imed-mobile-controls-v240'))return;
     const panel=document.createElement('div');panel.id='imed-mobile-controls-v240';
     panel.style.cssText='position:fixed;bottom:12px;right:12px;z-index:2147483647;background:#172338;color:white;padding:10px;border-radius:10px;box-shadow:0 2px 14px #0008;max-width:230px;font:13px sans-serif;direction:rtl';
-    const title=document.createElement('div');title.textContent='IMED v2.60 — کنترل موبایل';panel.append(title);
+    const title=document.createElement('div');title.textContent='IMED v2.61 — کنترل موبایل';panel.append(title);
     const output=document.createElement('div');output.style.cssText='margin:6px 0;max-height:90px;overflow:auto;white-space:pre-wrap';output.textContent='بدون صدور نهایی';panel.append(output);
     const action=(label,fn)=>{const b=document.createElement('button');b.textContent=label;b.type='button';b.style.cssText='margin:3px;padding:8px;border-radius:6px;background:#f8fafc;color:#142238;border:1px solid #cbd5e1;font-weight:600;cursor:pointer';b.onclick=()=>{try{const value=fn();output.textContent=typeof value==='string'?value:JSON.stringify(value).slice(0,300)}catch(e){output.textContent='خطا: '+e.message;console.error(e)}};panel.append(b)};
     action('وضعیت',()=>IMED.status());
@@ -808,7 +810,7 @@
     action('پیشنهاد کد FIFO',()=>{const p=IMED.plan();const q=Number(p?.line?.quantity||0);if(!q)throw Error('ابتدا فاکتور و ردیف کالا را انتخاب کن');const x=IMED.fifoPreview(q,p.candidates);console.table(x.allocations);return x});
     action('شروع دسته‌ای (اولویت موجودی)',()=>IMED.batchStart());
     const priorityFile=document.createElement('input');priorityFile.type='file';priorityFile.accept='.json,application/json';priorityFile.style.display='none';panel.append(priorityFile);
-    action('بارگذاری صف اولویت',()=>priorityFile.click());
+    action('ورود صف تکمیلی (اختیاری)',()=>priorityFile.click());
     priorityFile.addEventListener('change',async()=>{try{const f=priorityFile.files?.[0];if(f)output.textContent=JSON.stringify(IMED.importPriority(await f.text()))}catch(e){output.textContent='خطای فایل: '+e.message}finally{priorityFile.value=''}});
     action('اولویت اول',()=>{const x=IMED.priorityQueue()[0];return x?x.key+' | '+x.date+' | نیازمند کنترل زنده':'صف خالی است'});
     action('توقف دسته‌ای',()=>IMED.batchStop());
