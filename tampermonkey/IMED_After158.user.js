@@ -1,7 +1,9 @@
 // ==UserScript==
 // @name         IMED — ثبت خودکار بعد از ۱۵۸
 // @namespace    https://github.com/mahdi2028git/imed-manager
-// @version      3.0.0
+// @version      3.0.1
+// @updateURL    https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_After158.user.js
+// @downloadURL  https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_After158.user.js
 // @match        https://register.imed.ir/SaleDistribution/Dist/*
 // @run-at       document-idle
 // @grant        none
@@ -196,6 +198,13 @@
     requireThat(attachments.length===1,'پیوست اضافی در فرم');s.attachment=cells(attached)[1];
     requireThat(/^\d+$/.test(s.attachment),'شماره پیوست پیدا نشد');
     if(!session()?.on)return;
+    // Fail closed: authorization must be attached to this exact invoice in the input manifest.
+    // An unapproved invoice may be drafted but must never be issued automatically.
+    if (g.issue_authorized !== true) {
+      s.on=false;s.phase='awaiting_issue_authorization';save(s);
+      log('ذخیره و پیوست انجام شده؛ صدور نهایی بدون مجوز اختصاصی فاکتور متوقف شد',g.no);
+      return;
+    }
     const btn=el('Btn_Final');
     // Limit the automatic response to the site's synchronous final-issue confirmation.
     const original=window.confirm;
@@ -218,6 +227,7 @@
     if(session()?.on)return;
     const old=session();
     if(old&&old.phase!=='done'){
+      requireThat(old.phase!=='awaiting_issue_authorization','صدور این فاکتور مجوز اختصاصی ندارد؛ صف را از داده معتبر جدید راه‌اندازی کن');
       requireThat(old.phase!=='issued'||/با موفقیت صادر گردید/.test(document.body.innerText),'ابتدا نتیجه صدور قبلی را بررسی کن');
       old.on=true;delete old.error;save(old);return tick();
     }
