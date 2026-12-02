@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         IMED — ثبت خودکار بعد از ۱۵۸
 // @namespace    https://github.com/mahdi2028git/imed-manager
-// @version      3.0.1
+// @version      3.0.2
 // @updateURL    https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_After158.user.js
 // @downloadURL  https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_After158.user.js
 // @match        https://register.imed.ir/SaleDistribution/Dist/*
@@ -51,6 +51,16 @@
       requireThat(g.lines?.length&&new Set(g.lines.map(x=>x.irc)).size===g.lines.length,'ردیف تکراری');
       for(const x of g.lines) requireThat(/^\d{16}$/.test(x.irc)&&[x.qty,x.price].every(n=>Number.isSafeInteger(n)&&n>0),'ردیف نامعتبر');
     }
+    for (const g of q) {
+      if (!g.date.startsWith('1405/')) continue;
+      requireThat(g.match_status === 'confirmed','تطبیق قطعی ۱۴۰۵ لازم است: '+g.no);
+      for (const x of g.lines) {
+        requireThat(Array.isArray(x.inventory_ids) && x.inventory_ids.length &&
+          x.inventory_ids.every(id=>typeof id==='string' && /^\d+$/.test(id)) &&
+          new Set(x.inventory_ids).size===x.inventory_ids.length,'کد انبار معتبر لازم است: '+g.no);
+        requireThat(!x.distribution_date || /^\d{4}\/\d{2}\/\d{2}$/.test(x.distribution_date),'تاریخ توزیع نامعتبر');
+      }
+    }
     return q.sort((a,b)=>a.date.localeCompare(b.date)||Number(a.no)-Number(b.no));
   }
   async function configure(files) {
@@ -76,10 +86,12 @@
       const c=cells(row);return [{id:c[1],irc:c[2],qty,price}];
     });
   }
-  function allocation(table,line) {
+  function allocation(table,line,strict=false) {
+    if(strict) requireThat(Array.isArray(line.inventory_ids)&&line.inventory_ids.length,'کد انبار تأییدشده موجود نیست');
     const options=rows(table).flatMap(row=>{
       const box=row.querySelector('input[id$="_CHBox"]'), c=cells(row);
       if(!box||box.disabled||c[6]!==line.irc||!/^\d+$/.test(c[2]))return [];
+      if (strict && !line.inventory_ids.includes(c[2])) return [];
       const remaining=quantity(c.at(-1));
       return Number.isSafeInteger(remaining)&&remaining>0?[{id:c[2],remaining,box}]:[];
     }).sort((a,b)=>b.remaining-a.remaining||a.id.localeCompare(b.id,'en',{numeric:true}));
@@ -140,6 +152,7 @@
       Object.assign(s,{phase:'search',line:0,alloc:[],last:0});save(s);
     }
     const g=q[s.cursor];requireThat(g,'فاکتور جاری پیدا نشد');
+    if(g.date.startsWith('1405/')) requireThat(g.match_status==='confirmed'&&g.lines.every(x=>Array.isArray(x.inventory_ids)&&x.inventory_ids.length),'صف قدیمی ۱۴۰۵ معتبر نیست؛ داده جدید لازم است');
     if(s.phase==='issued'){
       const m=digits(document.body.innerText).match(/با کد رهگیری\s+(\d+)\s+با موفقیت صادر گردید/);
       requireThat(m,'نتیجه صدور روشن نیست؛ لیست توزیع را کنترل کن');
@@ -155,7 +168,7 @@
     }
     if(s.phase==='allocate'){
       requireThat(digits(el('txt_IRC')?.value)===line.irc,'پاسخ جستجو تغییر کرده');
-      const items=allocation(el('GV_IRC'),line);
+      const items=allocation(el('GV_IRC'),line,g.date.startsWith('1405/'));
       const boxes=Array.from(el('GV_IRC').querySelectorAll('input[id$="_CHBox"]'));
       requireThat(!boxes.some(x=>x.checked),'ردیف دیگری از قبل انتخاب شده');
       for(const x of items){
@@ -200,7 +213,7 @@
     if(!session()?.on)return;
     // Fail closed: authorization must be attached to this exact invoice in the input manifest.
     // An unapproved invoice may be drafted but must never be issued automatically.
-    if (g.issue_authorized !== true) {
+    if (g.date.startsWith('1405/') || g.issue_authorized !== true) {
       s.on=false;s.phase='awaiting_issue_authorization';save(s);
       log('ذخیره و پیوست انجام شده؛ صدور نهایی بدون مجوز اختصاصی فاکتور متوقف شد',g.no);
       return;
