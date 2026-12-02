@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name IMED Type 2 Sepidar
 // @namespace https://github.com/mahdi2028git/imed-manager
-// @version 2.46
+// @version 2.47
 // @description Type-2 document lookup helper, chronological fiscal invoices, safe copy/import; temporary save only
 // @description Chronological fiscal-period invoice queue (97 to 405), reviewed IMED draft only, no final issue
 // @updateURL https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Type2_Sepidar.user.js
@@ -752,7 +752,7 @@
     if(document.getElementById('imed-mobile-controls-v240'))return;
     const panel=document.createElement('div');panel.id='imed-mobile-controls-v240';
     panel.style.cssText='position:fixed;bottom:12px;right:12px;z-index:2147483647;background:#172338;color:white;padding:10px;border-radius:10px;box-shadow:0 2px 14px #0008;max-width:230px;font:13px sans-serif;direction:rtl';
-    const title=document.createElement('div');title.textContent='IMED v2.45 — به ترتیب تاریخ';panel.append(title);
+    const title=document.createElement('div');title.textContent='IMED v2.47 — کنترل موبایل';panel.append(title);
     const output=document.createElement('div');output.style.cssText='margin:6px 0;max-height:90px;overflow:auto;white-space:pre-wrap';output.textContent='بدون صدور نهایی';panel.append(output);
     const action=(label,fn)=>{const b=document.createElement('button');b.textContent=label;b.type='button';b.style.cssText='margin:3px;padding:6px;border-radius:6px';b.onclick=()=>{try{const value=fn();output.textContent=typeof value==='string'?value:JSON.stringify(value).slice(0,300)}catch(e){output.textContent='خطا: '+e.message;console.error(e)}};panel.append(b)};
     action('وضعیت',()=>IMED.status());
@@ -769,7 +769,7 @@
   };
   const boot=()=>{
     const d=diagnose();
-    // Legacy floating helper panel removed for mobile use.
+    // Keep the large legacy helper hidden; the compact mobile control panel is restored.
     if(!correctPage() || !d.ircField || !d.searchButton || !d.form) {
       console.warn('IMED v2.45 loaded; page controls not ready. No operation performed. Run IMED.diagnose().');
       return;
@@ -777,7 +777,7 @@
     if(state?.lines?.length) console.info('IMED: Existing invoice state preserved. No automatic resume on page load; inspect status before continuing.');
     else { batchAudit(); console.info('IMED: preflight only; date and duplicate checks disabled; no automatic submission.'); }
   };
-  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',boot,{once:true}); else boot();
-  return 'IMED v2.46 installed (embedded reference data, no floating panels)';
+  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',()=>{mobileControls();boot()},{once:true}); else {mobileControls();boot();}
+  return 'IMED v2.47 installed (embedded reference data, compact mobile panel)';
 })()
 ;
