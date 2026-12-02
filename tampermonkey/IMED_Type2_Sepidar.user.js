@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name IMED Type 2 Sepidar
 // @namespace https://github.com/mahdi2028git/imed-manager
-// @version 2.61
+// @version 2.62
 // @description Type-2 document lookup helper, chronological fiscal invoices, safe copy/import; temporary save only
 // @description Chronological fiscal-period invoice queue (97 to 405), reviewed IMED draft only, no final issue
 // @updateURL https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Type2_Sepidar.user.js
@@ -568,13 +568,26 @@
 
   const batchStop=()=>{const b=batchRead();if(b){b.running=false;b.stage='paused';batchWrite(b)}return batchStatus()};
   const batchStart=()=>{
-    // PDF ledger is authoritative; previously user-confirmed invoices are excluded.
     check();
-    if(state?.lines?.length && state.temporalPolicyVersion!==2 && !state.tempSave && !draft().length && !found().some(x=>x.box.checked) && !norm($('txt_InvoiceNo')?.value) && !state.approval && !state.completed?.length){sessionStorage.setItem(KEY+'.backup.'+Date.now(),JSON.stringify(state));state=null;save();sessionStorage.removeItem('IMED.draft.sepidar.v36');}
-    if(state?.lines?.length||draft().length||found().some(x=>x.box.checked))fail('Existing invoice/draft must be reconciled before batch start; nothing cleared.');
-    const existing=batchRead();if(existing?.running)fail('Batch already running');
-    const b={running:true,stage:'running',cursor:0,processed:[],startedAt:new Date().toISOString()};
-    batchWrite(b);return batchTick();
+    const existing=batchRead();
+    if(existing?.running)fail('Batch already running');
+    const selected=found().filter(x=>x.box.checked);
+    const drafted=draft();
+    // Never delete server-side draft rows or resend an invoice after an ambiguous save.
+    if(state?.tempSave)fail('ذخیره موقت قبلی درخواست شده؛ نتیجه سرور باید بررسی شود. ارسال مجدد ممنوع است.');
+    if(drafted.length)fail('پیش‌نویس موجود در جدول آیمد ('+drafted.length+' ردیف). ابتدا وضعیت ذخیره قبلی بررسی شود؛ حذف خودکار مجاز نیست.');
+    if(selected.length)fail('ردیف کالای انتخاب‌شده از قبل وجود دارد ('+selected.length+'). انتخاب فعلی حفظ شد؛ ابتدا آن را بررسی کنید.');
+    if(state?.lines?.length){
+      if(state.temporalPolicyVersion!==2)fail('فاکتور قبلی در حافظه با نسخه قدیمی است؛ وضعیت را بررسی کنید، پاک‌سازی خودکار ممنوع است.');
+      const current=state.invoice?.key||state.key||'existing-invoice';
+      const resumed={running:true,stage:'resuming-existing-invoice',cursor:0,processed:[],current:{key:current},startedAt:new Date().toISOString()};
+      batchWrite(resumed);
+      return batchTick();
+    }
+    const invoiceNo=norm($('txt_InvoiceNo')?.value);
+    if(invoiceNo)fail('شماره فاکتور '+invoiceNo+' در فرم باقی مانده؛ بدون احراز نتیجه قبلی فرم پاک نمی‌شود.');
+    const run={running:true,stage:'running',cursor:0,processed:[],startedAt:new Date().toISOString()};
+    batchWrite(run);return batchTick();
   };
   const batchTick=()=>{
     const b=batchRead();if(!b?.running)return batchStatus();
@@ -802,7 +815,7 @@
     if(document.getElementById('imed-mobile-controls-v240'))return;
     const panel=document.createElement('div');panel.id='imed-mobile-controls-v240';
     panel.style.cssText='position:fixed;bottom:12px;right:12px;z-index:2147483647;background:#172338;color:white;padding:10px;border-radius:10px;box-shadow:0 2px 14px #0008;max-width:230px;font:13px sans-serif;direction:rtl';
-    const title=document.createElement('div');title.textContent='IMED v2.61 — کنترل موبایل';panel.append(title);
+    const title=document.createElement('div');title.textContent='IMED v2.62 — کنترل موبایل';panel.append(title);
     const output=document.createElement('div');output.style.cssText='margin:6px 0;max-height:90px;overflow:auto;white-space:pre-wrap';output.textContent='بدون صدور نهایی';panel.append(output);
     const action=(label,fn)=>{const b=document.createElement('button');b.textContent=label;b.type='button';b.style.cssText='margin:3px;padding:8px;border-radius:6px;background:#f8fafc;color:#142238;border:1px solid #cbd5e1;font-weight:600;cursor:pointer';b.onclick=()=>{try{const value=fn();output.textContent=typeof value==='string'?value:JSON.stringify(value).slice(0,300)}catch(e){output.textContent='خطا: '+e.message;console.error(e)}};panel.append(b)};
     action('وضعیت',()=>IMED.status());
