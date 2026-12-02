@@ -23,6 +23,9 @@ jobs:
           node --check assets/js/app.js
           node --check tampermonkey/IMED_Grok_Tampermonkey.user.js
           node --check tampermonkey/IMED_Type2_Sepidar.user.js
+          node --check tampermonkey/IMED_After158.user.js
+          node --check tampermonkey/IMED_Manager_Bridge.user.js
+          node --input-type=module --check < assets/js/registration-queue-safety.js
       - name: Check Worker module syntax
         run: node --input-type=module --check < cloudflare/worker.js
       - name: Run project contract tests
@@ -30,3 +33,4 @@ jobs:
           node tests/project-contract.test.mjs
           node tests/fiscal-invoice-queue.test.mjs
           node tests/type2-document-helper.test.mjs
+          node tests/registration-queue-safety.test.mjs
