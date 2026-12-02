@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name IMED Type 2 Sepidar
 // @namespace https://github.com/mahdi2028git/imed-manager
-// @version 2.57
+// @version 2.58
 // @description Type-2 document lookup helper, chronological fiscal invoices, safe copy/import; temporary save only
 // @description Chronological fiscal-period invoice queue (97 to 405), reviewed IMED draft only, no final issue
 // @updateURL https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Type2_Sepidar.user.js
@@ -441,11 +441,11 @@
     const once=(k,fn)=>{state.receiverAttempts??={};if(state.receiverAttempts[k])return 'Waiting for '+k+'; inspect native selection';state.receiverAttempts[k]=true;save();fn();later();return k+' requested';};
     const type=document.querySelector('input[name="ctl00$MainContent$rbtnCenterTypeLevel1"][value="2"]');
     if(!type||!type.getClientRects().length)fail('Type control unavailable');if(!type.checked)return once('type',()=>type.click());
-    const choose=(k,aliases,query)=>{const c=receiverCombo(k);if(!c)return 'Waiting for '+k; if(c.InCallback?.()){later();return 'Waiting for callback';}const match=t=>{const n=cleanReceiver(t);return aliases.some(v=>cleanReceiver(v)===n)||(k==='drp1_Unies'&&aliases.some(v=>cleanReceiver(v)==='علوم پزشکی ایران')&&/^(?:دانشگاه\s+)?علوم\s+پزشکی(?:\s+و\s+خدمات\s+بهداشتی\s+درمانی)?\s+ایران$/.test(n));};const item=c.GetSelectedItem?.();if(item&&match(item.text)&&String(item.value)===String(c.GetValue?.())&&!['','0','-1'].includes(String(item.value)))return true;if(item&&!['','0','-1'].includes(String(item.value)))fail('Different existing receiver selection: '+k+' — '+item.text);const hits=[];for(let i=0;i<(c.GetItemCount?.()||0);i++){const o=c.GetItem(i);if(o&&match(o.text)&&!['','0','-1'].includes(String(o.value)))hits.push(i);}if(hits.length===1)return once(k,()=>{c.SetSelectedIndex(hits[0]);c.RaiseSelectedIndexChanged();});if(hits.length>1)fail('Ambiguous native options');state.receiverQueries??={};if(state.receiverQueries[k]===query)return 'Waiting for matching option: '+query;state.receiverQueries[k]=query;save();c.SetText?.(query);c.ShowDropDown?.();const input=c.GetInputElement?.();if(input){input.dispatchEvent(new Event('input',{bubbles:true}));}later();return 'Searching: '+query;};
+    const choose=(k,aliases,query)=>{const c=receiverCombo(k);if(!c)return 'Waiting for '+k; if(c.InCallback?.()){later();return 'Waiting for callback';}const match=t=>{const n=cleanReceiver(t);return aliases.some(v=>cleanReceiver(v)===n)||(k==='drp1_Unies'&&aliases.some(v=>cleanReceiver(v)==='علوم پزشکی ایران')&&/^(?:دانشگاه\s+)?علوم\s+پزشکی(?:\s+و\s+خدمات\s+بهداشتی\s+درمانی)?\s+ایران$/.test(n));};const item=c.GetSelectedItem?.();if(item&&match(item.text)&&String(item.value)===String(c.GetValue?.())&&!['','0','-1'].includes(String(item.value)))return true;if(item&&!['','0','-1'].includes(String(item.value)))fail('Different existing receiver selection: '+k+' — '+item.text);const hits=[];for(let i=0;i<(c.GetItemCount?.()||0);i++){const o=c.GetItem(i);if(o&&match(o.text)&&!['','0','-1'].includes(String(o.value)))hits.push(i);}if(hits.length===1)return once(k,()=>{c.SetSelectedIndex(hits[0]);c.RaiseSelectedIndexChanged();});if(hits.length>1&&k==='drp_Hospitals1'){const preferred=hits.filter(i=>cleanReceiver(c.GetItem(i).text)===customer);if(preferred.length===1)return once(k,()=>{c.SetSelectedIndex(preferred[0]);c.RaiseSelectedIndexChanged();});}if(hits.length>1)fail('Ambiguous native options');state.receiverQueries??={};if(state.receiverQueries[k]===query)return 'Waiting for matching option: '+query;state.receiverQueries[k]=query;save();c.SetText?.(query);c.ShowDropDown?.();const input=c.GetInputElement?.();if(input){input.dispatchEvent(new Event('input',{bubbles:true}));}later();return 'Searching: '+query;};
     const u=choose('drp1_Unies',['دانشگاه علوم پزشکی ایران','علوم پزشکی ایران','دانشگاه علوم پزشکی و خدمات بهداشتی درمانی ایران','دانشگاه علوم پزشکی و خدمات بهداشتی و درمانی ایران','دانشگاه علوم پزشکی و خدمات بهداشتی درمانی ایران (تهران)'],'ایران');if(u!==true)return u;
     const h=$('drpHospitalType');if(!h||!h.getClientRects().length||h.disabled)return 'Waiting for hospital type';
     if(h.value!=='1'){if(h.value&&!['0','-1'].includes(h.value))fail('Different hospital type');if(![...h.options].some(o=>o.value==='1'&&cleanReceiver(o.text)==='بیمارستان'))fail('Hospital option unavailable');return 'ACTION REQUIRED: Select hospital type manually in the website, then run IMED.receiverStep(). No synthetic change event sent.';}
-    const r=choose('drp_Hospitals1',['بیمارستان عرفان نیایش'],'عرفان نیایش');if(r!==true)return r;
+    const r=choose('drp_Hospitals1',customer==='بیمارستان عرفان نیایش'?['بیمارستان عرفان نیایش']:['بیمارستان عرفان','بیمارستان عرفان نیایش'],'عرفان');if(r!==true)return r;
     console.info('IMED: Receiver selected; verify actual hospital identity and final issue manually.');return 'Receiver ready; no final submitted';
   };
 
@@ -775,7 +775,7 @@
     if(document.getElementById('imed-mobile-controls-v240'))return;
     const panel=document.createElement('div');panel.id='imed-mobile-controls-v240';
     panel.style.cssText='position:fixed;bottom:12px;right:12px;z-index:2147483647;background:#172338;color:white;padding:10px;border-radius:10px;box-shadow:0 2px 14px #0008;max-width:230px;font:13px sans-serif;direction:rtl';
-    const title=document.createElement('div');title.textContent='IMED v2.57 — کنترل موبایل';panel.append(title);
+    const title=document.createElement('div');title.textContent='IMED v2.58 — کنترل موبایل';panel.append(title);
     const output=document.createElement('div');output.style.cssText='margin:6px 0;max-height:90px;overflow:auto;white-space:pre-wrap';output.textContent='بدون صدور نهایی';panel.append(output);
     const action=(label,fn)=>{const b=document.createElement('button');b.textContent=label;b.type='button';b.style.cssText='margin:3px;padding:8px;border-radius:6px;background:#f8fafc;color:#142238;border:1px solid #cbd5e1;font-weight:600;cursor:pointer';b.onclick=()=>{try{const value=fn();output.textContent=typeof value==='string'?value:JSON.stringify(value).slice(0,300)}catch(e){output.textContent='خطا: '+e.message;console.error(e)}};panel.append(b)};
     action('وضعیت',()=>IMED.status());
@@ -806,6 +806,6 @@
     else { batchAudit(); console.info('IMED: preflight only; date and duplicate checks disabled; no automatic submission.'); }
   };
   if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',()=>{mobileControls();boot()},{once:true}); else {mobileControls();boot();}
-  return 'IMED v2.57 installed (embedded reference data, compact mobile panel)';
+  return 'IMED v2.58 installed (embedded reference data, compact mobile panel)';
 })()
 ;
