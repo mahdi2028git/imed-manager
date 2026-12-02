@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name IMED Type 2 Sepidar
 // @namespace https://github.com/mahdi2028git/imed-manager
-// @version 2.67
+// @version 2.68
 // @description Type-2 document lookup helper, chronological fiscal invoices, safe copy/import; temporary save only
 // @description Chronological fiscal-period invoice queue (97 to 405), reviewed IMED draft only, no final issue
 // @updateURL https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Type2_Sepidar.user.js
@@ -501,6 +501,8 @@
     }
     if(state.searchAttempt?.index!==state.index)return requestSearch();
     if(norm($('txt_IRC').value)!==l.irc)fail('Search response IRC mismatch.');
+    const cached=negativeRead().ircs[l.irc];
+    if(cached && !rows.some(r=>r.irc===l.irc))return advance('Previously searched IRC: '+cached.reason);
     const candidates=found().filter(r=>r.irc===l.irc&&l.ids.includes(r.id)&&r.remaining>0&&!r.box.disabled&&!rows.some(x=>x.id===r.id));
     const alloc=allocate(candidates,l.quantity);
     if(!alloc.length)return advance('No sufficient unused authorized stock');
@@ -601,6 +603,17 @@
     state=null;save();
     return snapshot;
   };
+  // Persistent negative-result journal. Scoped to this IMED distributor/browser.
+  // Never confuse a search miss with successful registration.
+  const NEGATIVE_KEY='IMED.search-negative.v268';
+  const negativeRead=()=>{try{const x=JSON.parse(localStorage.getItem(NEGATIVE_KEY)||'{"ircs":{},"invoices":{}}');return {ircs:x.ircs||{},invoices:x.invoices||{}}}catch{return {ircs:{},invoices:{}}}};
+  const negativeWrite=x=>localStorage.setItem(NEGATIVE_KEY,JSON.stringify(x));
+  const rememberNegativeInvoice=(key,lines)=>{
+    const x=negativeRead(),now=new Date().toISOString();
+    if(key&&key!=='unknown')x.invoices[key]={at:now,reason:'no-available-stock'};
+    for(const l of lines||[])if(ircOK(l.irc))x.ircs[l.irc]={at:now,reason:l.reason||'no-eligible-stock'};
+    negativeWrite(x);
+  };
   const batchStop=()=>{const b=batchRead();if(b){b.running=false;b.stage='paused';batchWrite(b)}return batchStatus()};
   const batchStart=()=>{
     check();
@@ -638,6 +651,7 @@
           const invoice=state.invoice||{}, key=invoice.key||invoiceKeyOf(state.lines[0])||b.current?.key||'unknown';
           const item=priorityQueue().find(x=>x.key===key);
           b.processed.push({key,no:invoice.no||state.lines[0]?.no,date:invoice.date||state.lines[0]?.date,stage:'skipped-no-available-stock',skippedLines:state.skipped||[]});
+          rememberNegativeInvoice(key,state.skipped||[]);
           if(item){const position=priorityQueue().findIndex(x=>x.key===key);b.cursor=Math.max(b.cursor,position+1);}
           sessionStorage.setItem(KEY+'.no-stock.'+Date.now(),JSON.stringify(state));
           state=null;save();delete b.current;b.stage='skipped-no-available-stock';b.lastResult='No available stock; advancing';batchWrite(b);
@@ -651,6 +665,7 @@
     if(!Array.isArray(unresolved))unresolved=[];
     while(b.cursor<q.length){
       const item=q[b.cursor++];
+      if(negativeRead().invoices[item.key]){b.processed.push({...item,stage:'skipped-previously-searched-no-stock'});batchWrite(b);continue;}
       if(unresolved.some(x=>String(x.invoice)===String(item.no))){b.processed.push({...item,stage:'skipped-unverified-prior-save'});batchWrite(b);continue;}
       if(b.processed.some(x=>x.key===item.key||(x.no===item.no&&x.date===item.date)))continue;
       if(isUncertainItem(item)){b.processed.push({...item,stage:'skipped-unverified-prior-save'});batchWrite(b);continue;}
@@ -869,7 +884,7 @@
     const panel=document.createElement('div');panel.id='imed-mobile-controls-v240';
     panel.style.cssText='position:fixed;bottom:8px;right:8px;z-index:2147483647;background:#172338;color:white;padding:8px;border-radius:12px;box-shadow:0 2px 14px #0008;width:min(290px,calc(100vw - 24px));font:13px sans-serif;direction:rtl';
     const bar=document.createElement('div');bar.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:8px';
-    const title=document.createElement('span');title.textContent='IMED v2.67 | فروش سپیدار';
+    const title=document.createElement('span');title.textContent='IMED v2.68 | فروش سپیدار';
     const toggle=document.createElement('button');toggle.type='button';toggle.textContent='−';toggle.setAttribute('aria-label','جمع کردن پنل');
     toggle.style.cssText='background:#fff;color:#172338;border:0;border-radius:7px;padding:4px 10px;font-size:18px';
     bar.append(title,toggle);panel.append(bar);
