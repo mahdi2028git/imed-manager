@@ -17,13 +17,30 @@ function stockMap(rows){
  }
  return last;
 }
+// Restored snapshots may contain repeated copies of a confirmed receipt line.
+function* receiptLines(events){
+ const lines=new Map();
+ for(const e of events||[]){
+  if(!e||!str(e.receiptNo)||!str(e.irc)||!str(e.inventoryId))continue;
+  if(e.status!=null&&!['issued','accepted','rejected'].includes(e.status))continue;
+  const q=amount(e.quantity);
+  if(!Number.isSafeInteger(q)||q<=0)continue;
+  const id=eventKey(e.receiptNo,e.irc,e.inventoryId);
+  if(!lines.has(id)){lines.set(id,e);continue;}
+  const prior=lines.get(id);
+  // Conflicting copies need review. Array order cannot establish which one is official.
+  if(prior&&(amount(prior.quantity)!==q||status(prior)!==status(e)||
+      Boolean(prior.reflectedAt)!==Boolean(e.reflectedAt)||
+      Boolean(prior.reversalReflectedAt)!==Boolean(e.reversalReflectedAt)))lines.set(id,null);
+ }
+ for(const line of lines.values())if(line)yield line;
+}
 function summarize(rows,events){
  const latest=stockMap(rows), pendingOut=new Map(),pendingReturn=new Map();
  const unique={issued:new Set(),accepted:new Set(),rejected:new Set()};
  let confirmedQty=0,confirmedLines=0,pendingQty=0,returnQty=0,rejectedQty=0;
- for(const e of events||[]){
-  if(!e)continue;const q=amount(e.quantity);
-  if(!Number.isSafeInteger(q)||q<=0)continue;
+ for(const e of receiptLines(events)){
+  const q=amount(e.quantity);
   const s=status(e),k=key(e.irc,e.inventoryId);
   unique[s].add(str(e.receiptNo));
   confirmedQty+=q;confirmedLines++;
@@ -85,9 +102,8 @@ function changeStatus(events,id,next,evidence){
 // not proof of causality: the operator must verify the IMED registered-doc list.
 function reconcileTransitions(before,after,events){
  const old=stockMap(before),fresh=stockMap(after),byKey=new Map();
- for(const e of events||[]){
-  if(!e)continue;const q=amount(e.quantity),k=key(e.irc,e.inventoryId);
-  if(!Number.isSafeInteger(q)||q<=0)continue;
+ for(const e of receiptLines(events)){
+  const k=key(e.irc,e.inventoryId);
   let list=byKey.get(k);if(!list){list={out:[],returned:[]};byKey.set(k,list);}
   if(active(e)&&!e.reflectedAt)list.out.push(e);
   if(!active(e)&&e.reflectedAt&&!e.reversalReflectedAt)list.returned.push(e);
@@ -107,5 +123,3 @@ function reconcileTransitions(before,after,events){
 const reconcileCandidates=(before,after,events)=>reconcileTransitions(before,after,events).issued;
 root.IMEDConfirmedStock={str,amount,key,eventKey,status,stockMap,summarize,prepare,changeStatus,reconcileTransitions,reconcileCandidates};
 })(typeof window==='undefined'?globalThis:window);
-
-[executed on device: DESKTOP-952BNEM (1ab01b8b-aeba-4477-a242-c078e2400c8d)]
