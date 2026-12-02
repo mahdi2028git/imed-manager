@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name IMED Type 2 Sepidar
 // @namespace https://github.com/mahdi2028git/imed-manager
-// @version 2.47
+// @version 2.48
 // @description Type-2 document lookup helper, chronological fiscal invoices, safe copy/import; temporary save only
 // @description Chronological fiscal-period invoice queue (97 to 405), reviewed IMED draft only, no final issue
 // @updateURL https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Type2_Sepidar.user.js
@@ -522,6 +522,7 @@
   const batchStatus=()=>batchRead()||{stage:'not-started'};
   const batchStop=()=>{const b=batchRead();if(b){b.running=false;b.stage='paused';batchWrite(b)}return batchStatus()};
   const batchStart=()=>{
+    fail('ثبت دسته‌ای موقتاً متوقف است: صف قدیمی و فهرست ۱۴۱ فاکتوری هنوز با وضعیت ثبت واقعی و ردیف‌های قیمت/تعداد تطبیق داده نشده‌اند.');
     check();
     if(state?.lines?.length||draft().length||found().some(x=>x.box.checked))fail('Existing invoice/draft must be reconciled before batch start; nothing cleared.');
     const existing=batchRead();if(existing?.running)fail('Batch already running');
@@ -752,15 +753,16 @@
     if(document.getElementById('imed-mobile-controls-v240'))return;
     const panel=document.createElement('div');panel.id='imed-mobile-controls-v240';
     panel.style.cssText='position:fixed;bottom:12px;right:12px;z-index:2147483647;background:#172338;color:white;padding:10px;border-radius:10px;box-shadow:0 2px 14px #0008;max-width:230px;font:13px sans-serif;direction:rtl';
-    const title=document.createElement('div');title.textContent='IMED v2.47 — کنترل موبایل';panel.append(title);
+    const title=document.createElement('div');title.textContent='IMED v2.48 — کنترل موبایل';panel.append(title);
     const output=document.createElement('div');output.style.cssText='margin:6px 0;max-height:90px;overflow:auto;white-space:pre-wrap';output.textContent='بدون صدور نهایی';panel.append(output);
-    const action=(label,fn)=>{const b=document.createElement('button');b.textContent=label;b.type='button';b.style.cssText='margin:3px;padding:6px;border-radius:6px';b.onclick=()=>{try{const value=fn();output.textContent=typeof value==='string'?value:JSON.stringify(value).slice(0,300)}catch(e){output.textContent='خطا: '+e.message;console.error(e)}};panel.append(b)};
+    const action=(label,fn)=>{const b=document.createElement('button');b.textContent=label;b.type='button';b.style.cssText='margin:3px;padding:8px;border-radius:6px;background:#f8fafc;color:#142238;border:1px solid #cbd5e1;font-weight:600;cursor:pointer';b.onclick=()=>{try{const value=fn();output.textContent=typeof value==='string'?value:JSON.stringify(value).slice(0,300)}catch(e){output.textContent='خطا: '+e.message;console.error(e)}};panel.append(b)};
     action('وضعیت',()=>IMED.status());
     action('پیشنهاد کد FIFO',()=>{const p=IMED.plan();const q=Number(p?.quantity||p?.selected?.quantity||0);if(!q)throw Error('ابتدا فاکتور و ردیف کالا را انتخاب کن');const x=IMED.fifoPreview(q,p.candidates);console.table(x.allocations);return x});
     action('شروع دسته‌ای',()=>IMED.batchStart());
     action('توقف دسته‌ای',()=>IMED.batchStop());
     action('وضعیت دسته‌ای',()=>IMED.batchStatus());
-    action('فاکتورها',()=>{const q=IMED.queue();return 'فاکتورهای قابل بررسی: '+q.length+' | اولین اندیس: '+(q[0]?.index??'ندارد')});
+    action('فاکتورها',()=>{const q=IMED.queue();return 'صف قدیمی: '+q.length+' فاکتور | فهرست جداگانه بعد از ۱۵۸: '+AFTER_158_REFERENCE.invoices.length+' فاکتور | هنوز تطبیق و تأیید نشده‌اند'});
+    action('فهرست بعد از ۱۵۸',()=>{const a=AFTER_158_REFERENCE.invoices;console.table(a.map(x=>({شماره:x[0],تاریخ:x[1],مشتری:x[2]})));return 'فهرست جداگانه: '+a.length+' فاکتور | اول: '+a[0]?.[0]+' ('+a[0]?.[1]+') | آخر: '+a[a.length-1]?.[0]+' ('+a[a.length-1]?.[1]+') | صرفاً مرجع؛ ثبت خودکار غیرفعال'});
     action('شروع فاکتور',()=>{const x=window.prompt('شماره اندیس فاکتور از IMED.queue()');if(x===null)return 'لغو شد';if(!/^\d+$/.test(x.trim()))throw Error('اندیس نامعتبر');return IMED.load(Number(x))});
     action('ادامه',()=>IMED.resume());
     action('دریافت‌کننده',()=>IMED.receiverStep());
