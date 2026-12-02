@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name IMED Type 2 Sepidar
 // @namespace https://github.com/mahdi2028git/imed-manager
-// @version 2.49
+// @version 2.50
 // @description Type-2 document lookup helper, chronological fiscal invoices, safe copy/import; temporary save only
 // @description Chronological fiscal-period invoice queue (97 to 405), reviewed IMED draft only, no final issue
 // @updateURL https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Type2_Sepidar.user.js
@@ -198,6 +198,23 @@
         rows:eligible,totalRows:g.rows.length,status:eligible?'READY_FOR_LIVE_REVIEW':'NEEDS_MATCHING'};
     });
     console.table(q);return q;
+  };
+  // One chronological review list. Reference-only entries have no verified invoice lines.
+  // A shared fiscal key is not proof of identical content or official registration.
+  const unifiedQueue = () => {
+    const primary=queue();
+    const byKey=new Map(primary.filter(x=>x.key).map(x=>[x.key,{...x,source:'embedded',referenceOnly:false}]));
+    for(const row of AFTER_158_REFERENCE.invoices){
+      const [key,rawDate,customer]=row;
+      const date=sourceDate(rawDate);
+      if(!key||!date)continue;
+      if(byKey.has(key)){byKey.get(key).alsoInReference=true;continue;}
+      const no=String(key).split('_').pop();
+      byKey.set(key,{index:null,key,period:fiscalPeriodOf(date),no,date,customer,
+        rows:0,totalRows:0,status:'REFERENCE_ONLY_NEEDS_MATCHING',source:'after158',referenceOnly:true});
+    }
+    return [...byKey.values()].sort((a,b)=>a.date.localeCompare(b.date)||
+      a.no.localeCompare(b.no,'en',{numeric:true})||a.key.localeCompare(b.key));
   };
   const list = () => {
     const items=orderedRows(EMBEDDED).filter(({r:g})=>isType2Hospital(g.customer)).map(({r:g,i:index,date})=>({index,key:invoiceKeyOf(g),no:g.no,date,customer:g.customer,rows:g.rows.length,matched:g.rows.filter(r=>r.irc).length}));
@@ -746,14 +763,14 @@
     localStorage.setItem(FIFO_LEDGER_KEY,JSON.stringify(ledger));
     return ledger;
   };
-  window.IMED={fifoPreview,fifoLedger,fifoConfirm,batchStart,batchStop,batchStatus,batchTick,receiverStep,repairDraft,resume,batchAudit,queue,list,review,helperImport,helperQueue,helperFindDocument,helperCopyText,
+  window.IMED={unifiedQueue,fifoPreview,fifoLedger,fifoConfirm,batchStart,batchStop,batchStatus,batchTick,receiverStep,repairDraft,resume,batchAudit,queue,list,review,helperImport,helperQueue,helperFindDocument,helperCopyText,
     fiscalKey:invoiceKeyOf,fiscalPeriod:fiscalPeriodOf,saleDateReview,load,loadText,loadInvoice:(no,date)=>load({no,date}),plan,unitRials,status:()=>state?.temporalPolicyVersion!==2?{stage:'old-state-blocked'}:state?.tempSave?state.tempSave:state.finished?{stage:'filled'}:state.lines.some(x=>!x.ids?.length)?{stage:'no-date-valid-stock',lines:state.lines}:plan(),temporaryStatus,retryTemporary,recoverMissingDraft,search,add,fill,diagnose,retryAuto,checkboxes:checkboxReport,selectInventory,allocation:()=>{const l=selected();const a=allocate(plan().candidates,l.quantity);console.table(a);return a;}};
   // Mobile-friendly controls: no developer console required; no final issue action.
   const mobileControls=()=>{
     if(document.getElementById('imed-mobile-controls-v240'))return;
     const panel=document.createElement('div');panel.id='imed-mobile-controls-v240';
     panel.style.cssText='position:fixed;bottom:12px;right:12px;z-index:2147483647;background:#172338;color:white;padding:10px;border-radius:10px;box-shadow:0 2px 14px #0008;max-width:230px;font:13px sans-serif;direction:rtl';
-    const title=document.createElement('div');title.textContent='IMED v2.49 — کنترل موبایل';panel.append(title);
+    const title=document.createElement('div');title.textContent='IMED v2.50 — کنترل موبایل';panel.append(title);
     const output=document.createElement('div');output.style.cssText='margin:6px 0;max-height:90px;overflow:auto;white-space:pre-wrap';output.textContent='بدون صدور نهایی';panel.append(output);
     const action=(label,fn)=>{const b=document.createElement('button');b.textContent=label;b.type='button';b.style.cssText='margin:3px;padding:8px;border-radius:6px;background:#f8fafc;color:#142238;border:1px solid #cbd5e1;font-weight:600;cursor:pointer';b.onclick=()=>{try{const value=fn();output.textContent=typeof value==='string'?value:JSON.stringify(value).slice(0,300)}catch(e){output.textContent='خطا: '+e.message;console.error(e)}};panel.append(b)};
     action('وضعیت',()=>IMED.status());
@@ -761,10 +778,10 @@
     action('شروع دسته‌ای',()=>IMED.batchStart());
     action('توقف دسته‌ای',()=>IMED.batchStop());
     action('وضعیت دسته‌ای',()=>IMED.batchStatus());
-    action('فاکتورها',()=>{const q=IMED.queue();return 'صف قدیمی: '+q.length+' فاکتور | فهرست جداگانه بعد از ۱۵۸: '+AFTER_158_REFERENCE.invoices.length+' فاکتور | هنوز تطبیق و تأیید نشده‌اند'});
-    action('فاکتور بعدی: ۲۱۷',()=>{const candidate={key:'97_217',no:'217',date:'1397/06/13',status:'NEEDS_LIVE_VERIFICATION',registered:null};console.table([candidate]);return 'اولویت بررسی: فاکتور ۲۱۷ | ۱۳۹۷/۰۶/۱۳ | ثبت واقعی نامشخص؛ قبل از صدور باید اطلاعات و سوابق آیمد تأیید شود';});
-    action('فهرست بعد از ۱۵۸',()=>{const a=AFTER_158_REFERENCE.invoices;console.table(a.map(x=>({شماره:x[0],تاریخ:x[1],مشتری:x[2]})));return 'فهرست جداگانه: '+a.length+' فاکتور | اول: '+a[0]?.[0]+' ('+a[0]?.[1]+') | آخر: '+a[a.length-1]?.[0]+' ('+a[a.length-1]?.[1]+') | صرفاً مرجع؛ ثبت خودکار غیرفعال'});
-    action('شروع فاکتور',()=>{const x=window.prompt('شماره اندیس فاکتور از IMED.queue()');if(x===null)return 'لغو شد';if(!/^\d+$/.test(x.trim()))throw Error('اندیس نامعتبر');return IMED.load(Number(x))});
+    action('فاکتورها به ترتیب تاریخ',()=>{const q=IMED.unifiedQueue();console.table(q);const ready=q.filter(x=>x.rows>0).length;return 'فهرست یکپارچه: '+q.length+' فاکتور یکتا | دارای ردیف قابل بررسی: '+ready+' | نیازمند تطبیق: '+(q.length-ready)+' | قدیمی‌ترین: '+(q[0]?.key||'نامشخص')+' ('+(q[0]?.date||'')+') | وضعیت ثبت واقعی نامشخص';});
+    action('اولین فاکتور نیازمند بررسی',()=>{const x=IMED.unifiedQueue()[0];return x?'قدیمی‌ترین مورد: '+x.key+' | '+x.date+' | '+x.status+' | ثبت رسمی بررسی نشده':'فاکتوری یافت نشد';});
+
+    action('شروع فاکتور',()=>{const x=window.prompt('کلید دوره و فاکتور (مثلاً 97_425) یا اندیس از فهرست اصلی');if(x===null)return 'لغو شد';const item=IMED.unifiedQueue().find(q=>q.key===x.trim());if(item?.referenceOnly)throw Error('این فاکتور فقط در فهرست مرجع است و ردیف تأییدشده ندارد؛ ثبت مجاز نیست');return IMED.load(/^\d+$/.test(x.trim())?Number(x.trim()):x.trim())});
     action('ادامه',()=>IMED.resume());
     action('دریافت‌کننده',()=>IMED.receiverStep());
     document.body.append(panel);
@@ -781,6 +798,6 @@
     else { batchAudit(); console.info('IMED: preflight only; date and duplicate checks disabled; no automatic submission.'); }
   };
   if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',()=>{mobileControls();boot()},{once:true}); else {mobileControls();boot();}
-  return 'IMED v2.49 installed (embedded reference data, compact mobile panel)';
+  return 'IMED v2.50 installed (embedded reference data, compact mobile panel)';
 })()
 ;
