@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name IMED Type 2 Sepidar
 // @namespace https://github.com/mahdi2028git/imed-manager
-// @version 2.62
+// @version 2.63
 // @description Type-2 document lookup helper, chronological fiscal invoices, safe copy/import; temporary save only
 // @description Chronological fiscal-period invoice queue (97 to 405), reviewed IMED draft only, no final issue
 // @updateURL https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Type2_Sepidar.user.js
@@ -815,21 +815,21 @@
     if(document.getElementById('imed-mobile-controls-v240'))return;
     const panel=document.createElement('div');panel.id='imed-mobile-controls-v240';
     panel.style.cssText='position:fixed;bottom:12px;right:12px;z-index:2147483647;background:#172338;color:white;padding:10px;border-radius:10px;box-shadow:0 2px 14px #0008;max-width:230px;font:13px sans-serif;direction:rtl';
-    const title=document.createElement('div');title.textContent='IMED v2.62 — کنترل موبایل';panel.append(title);
+    const title=document.createElement('div');title.textContent='IMED v2.63 — ثبت فروش سپیدار';panel.append(title);
     const output=document.createElement('div');output.style.cssText='margin:6px 0;max-height:90px;overflow:auto;white-space:pre-wrap';output.textContent='بدون صدور نهایی';panel.append(output);
     const action=(label,fn)=>{const b=document.createElement('button');b.textContent=label;b.type='button';b.style.cssText='margin:3px;padding:8px;border-radius:6px;background:#f8fafc;color:#142238;border:1px solid #cbd5e1;font-weight:600;cursor:pointer';b.onclick=()=>{try{const value=fn();output.textContent=typeof value==='string'?value:JSON.stringify(value).slice(0,300)}catch(e){output.textContent='خطا: '+e.message;console.error(e)}};panel.append(b)};
     action('وضعیت',()=>IMED.status());
     action('گزارش ۱۴۰۵',()=>{const r=IMED.reconciliation1405();console.table(r);return '۶۴ کد انبار؛ تطبیق فاکتور در انتظار بررسی؛ ثبت خودکار ۱۴۰۵ متوقف است';});
     action('پیشنهاد کد FIFO',()=>{const p=IMED.plan();const q=Number(p?.line?.quantity||0);if(!q)throw Error('ابتدا فاکتور و ردیف کالا را انتخاب کن');const x=IMED.fifoPreview(q,p.candidates);console.table(x.allocations);return x});
-    action('شروع دسته‌ای (اولویت موجودی)',()=>IMED.batchStart());
+    action('▶ شروع ثبت فاکتورها',()=>IMED.batchStart());
     const priorityFile=document.createElement('input');priorityFile.type='file';priorityFile.accept='.json,application/json';priorityFile.style.display='none';panel.append(priorityFile);
-    action('ورود صف تکمیلی (اختیاری)',()=>priorityFile.click());
+    action('ورود JSON تکمیلی (اختیاری)',()=>priorityFile.click());
     priorityFile.addEventListener('change',async()=>{try{const f=priorityFile.files?.[0];if(f)output.textContent=JSON.stringify(IMED.importPriority(await f.text()))}catch(e){output.textContent='خطای فایل: '+e.message}finally{priorityFile.value=''}});
-    action('اولویت اول',()=>{const x=IMED.priorityQueue()[0];return x?x.key+' | '+x.date+' | نیازمند کنترل زنده':'صف خالی است'});
-    action('توقف دسته‌ای',()=>IMED.batchStop());
-    action('وضعیت دسته‌ای',()=>IMED.batchStatus());
-    action('فاکتورها به ترتیب تاریخ',()=>{const q=IMED.unifiedQueue();console.table(q);const pending=q.filter(x=>!x.registered);return 'PDF: '+q.length+' فاکتور | ثبت‌شده طبق تأیید کاربر: '+(q.length-pending.length)+' | باقی‌مانده: '+pending.length+' | بعدی: '+pending[0]?.key+' | نیازمند تطبیق: '+pending.filter(x=>!x.rows).length;});
-    action('اولین فاکتور نیازمند بررسی',()=>{const x=IMED.unifiedQueue().find(q=>!q.registered);return x?'قدیمی‌ترین مورد: '+x.key+' | '+x.date+' | '+x.status+' | ثبت رسمی بررسی نشده':'فاکتوری یافت نشد';});
+    action('فاکتور بعدی',()=>{const x=IMED.priorityQueue()[0];return x?x.key+' | '+x.date+' | نیازمند کنترل زنده':'صف خالی است'});
+    action('■ توقف',()=>IMED.batchStop());
+    action('گزارش اجرا',()=>IMED.batchStatus());
+    action('فهرست فاکتورها',()=>{const q=IMED.unifiedQueue();console.table(q);const pending=q.filter(x=>!x.registered);return 'PDF: '+q.length+' فاکتور | ثبت‌شده طبق تأیید کاربر: '+(q.length-pending.length)+' | باقی‌مانده: '+pending.length+' | بعدی: '+pending[0]?.key+' | نیازمند تطبیق: '+pending.filter(x=>!x.rows).length;});
+    action('فاکتور نیازمند بررسی',()=>{const x=IMED.unifiedQueue().find(q=>!q.registered);return x?'قدیمی‌ترین مورد: '+x.key+' | '+x.date+' | '+x.status+' | ثبت رسمی بررسی نشده':'فاکتوری یافت نشد';});
 
     action('شروع فاکتور با شماره',()=>{const x=window.prompt('کلید دوره و فاکتور (مثلاً 97_425) یا اندیس از فهرست اصلی');if(x===null)return 'لغو شد';const item=IMED.unifiedQueue().find(q=>q.key===x.trim()||String(q.index)===x.trim());if(item?.registered)throw Error('طبق تأیید کاربر قبلاً ثبت شده');if(!item)throw Error('فاکتور در گزارش PDF یافت نشد');if(item?.referenceOnly)throw Error('این فاکتور فقط در فهرست مرجع است و ردیف تأییدشده ندارد؛ ثبت مجاز نیست');return IMED.load(/^\d+$/.test(x.trim())?Number(x.trim()):x.trim())});
     action('ادامه',()=>IMED.resume());
