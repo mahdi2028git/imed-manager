@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import {validateInvoice, prioritize, safeDraftQueue} from '../assets/js/registration-queue-safety.js';
+import {readFileSync} from 'node:fs';
+const source = readFileSync(new URL('../assets/js/registration-queue-safety.js', import.meta.url),'utf8');
+const {validateInvoice, prioritize, safeDraftQueue} = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
 const ready = (invoice='52',qty=10) => ({
  invoice,date:'1404/07/26',period:'404',university:'تهران',receiver:'بیمارستان',
  stock_verified_live:true,duplicate_checked_live:true,status:'APPROVED_FOR_DRAFT',
