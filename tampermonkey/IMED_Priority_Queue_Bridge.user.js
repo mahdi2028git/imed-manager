@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name IMED Priority One-Click Draft Queue
 // @namespace https://github.com/mahdi2028git/imed-manager
-// @version 0.2.0
+// @version 0.2.1
 // @description One-click prioritized invoice preparation with safe pause on server-save, duplicate, or ambiguous state; no final issuance
 // @updateURL https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Priority_Queue_Bridge.user.js
 // @downloadURL https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Priority_Queue_Bridge.user.js
@@ -53,7 +53,7 @@
     const draft=document.getElementById('ctl00_MainContent_GV_transfer');
     if(draft&&draft.querySelectorAll('input[type="checkbox"]').length)throw Error('ردیف پیش‌نویس موجود است؛ ابتدا وضعیت آن بررسی شود');
     const q=typeof IMED.unifiedQueue==='function'?IMED.unifiedQueue():[];
-    const candidate=a[0],exact=q.find(x=>x.key===candidate.key&&x.date===candidate.date&&!x.registered&&!x.referenceOnly&&x.rows>0);
+    const candidate=a[0],exact=q.find(x=>x.key===candidate.key&&x.date===candidate.date&&!x.registered&&!x.referenceOnly&&(Array.isArray(x.rows)?x.rows.length>0:Number(x.rows)>0));
     if(!exact)throw Error('اولین فاکتور در داده اصلی اکستنشن تطبیق دقیق و قابل اجرا ندارد: '+candidate.key);
     if(typeof IMED.saleDateReview==='function')console.info('Date review available');
     return {candidate,exact};
@@ -78,7 +78,7 @@
     try{
       if(getRun()?.running)throw Error('صف در حال اجراست');
       const {candidate,exact}=preflight();
-      const result=IMED.load(exact.index);
+      const result=IMED.load(exact.key);
       if(result===null)throw Error('هیچ ردیف قابل تخصیص پیدا نشد');
       setRun({running:true,key:candidate.key,startedAt:Date.now(),stage:'preparing'});
       log('شروع '+candidate.key+'؛ فقط تا مرز ذخیره موقت');
