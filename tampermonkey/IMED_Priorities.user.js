@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         IMED Priorities — ثبت خودکار بر اساس اولویت‌ها
 // @namespace    https://github.com/mahdi2028git/imed-manager
-// @version      3.1.21
+// @version      3.1.22
 // @updateURL    https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Priorities.user.js
 // @downloadURL  https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Priorities.user.js
 // @match        https://register.imed.ir/SaleDistribution/Dist/*
@@ -342,12 +342,34 @@
     if(s.phase==='search'){
       if(line){
         // Provider ID is a per-line search dimension, distinct from receiver TypeID.
-        const provider = [el('drp_Manu'), ...Array.from(document.querySelectorAll('select'))].filter(Boolean).find(e =>
-          /(?:provider|supplier|manu|تامین|تأمین)/i.test([e.id,e.name,e.getAttribute('aria-label'),e.closest('td')?.previousElementSibling?.textContent].join(' ')));
-        requireThat(provider,'فهرست نوع تأمین‌کننده پیدا نشد؛ جست‌وجوی بدون نوع ممنوع');
-        const choice=Array.from(provider.options).find(o=>String(o.value)===String(line.provider_id));
-        requireThat(choice,'نوع تأمین‌کننده در فهرست موجود نیست: '+line.provider_id);
-        if(provider.value!==choice.value){set(provider,choice.value);return;}
+        // IMED sometimes renders drp_Manu as a text input/ASPx combo, not a native SELECT.
+        // Never iterate .options unless the element is actually a SELECT.
+        const nativeProvider=[el('drp_Manu'), ...document.querySelectorAll('select')].find(e =>
+          e?.tagName==='SELECT' && /(?:provider|supplier|manu|تامین|تأمین)/i.test(
+            [e.id,e.name,e.getAttribute('aria-label'),e.closest('td')?.previousElementSibling?.textContent].join(' ')));
+        const providerId=String(line.provider_id??'');
+        requireThat(/^[1-5]$/.test(providerId),'نوع تأمین‌کننده برای IRC مشخص نیست: '+line.irc);
+        if(nativeProvider){
+          const choice=Array.from(nativeProvider.options||[]).find(o=>String(o.value)===providerId);
+          requireThat(choice,'نوع تأمین‌کننده '+providerId+' در فهرست HTML موجود نیست');
+          if(nativeProvider.value!==choice.value){set(nativeProvider,choice.value);return;}
+        }else{
+          const id='ctl00_MainContent_drp_Manu';
+          const control=window.ASPx?.GetControlCollection?.()?.GetByName?.(id)||window[id];
+          requireThat(control&&typeof control.GetItemCount==='function'&&typeof control.SetSelectedIndex==='function',
+            'فیلد نوع تأمین‌کننده یک SELECT نیست و کنترل قابل انتخاب شناسایی نشد: '+(el('drp_Manu')?.tagName||'missing'));
+          const hits=[];
+          for(let i=0;i<control.GetItemCount();i++){
+            const item=control.GetItem(i);
+            if(String(item?.value)===providerId)hits.push(i);
+          }
+          requireThat(hits.length===1,'نوع تأمین‌کننده '+providerId+' در کنترل آیمد یکتا نیست');
+          if(String(control.GetValue?.())!==providerId){
+            control.SetSelectedIndex(hits[0]);
+            control.RaiseSelectedIndexChanged?.();
+            return;
+          }
+        }
         set(el('txt_IRC'),line.irc);return action(s,'allocate',el('btn_search'));
       }
       s.phase='fill';save(s);
@@ -496,14 +518,14 @@
   window.addEventListener('error',event=>{const message=event.error?.stack||event.message||'خطای نامشخص';console.error('[IMED Priorities] uncaught:',message);const panel=document.getElementById('imed-priorities-status');if(panel)panel.textContent='خطای اجرا: '+String(message).slice(0,450);});
   window.addEventListener('unhandledrejection',event=>{const message=event.reason?.stack||event.reason?.message||String(event.reason);console.error('[IMED Priorities] rejection:',message);const panel=document.getElementById('imed-priorities-status');if(panel)panel.textContent='خطای Promise: '+String(message).slice(0,450);});
   const controls=document.createElement('div');controls.dir='rtl';
-  const status=document.createElement('div');status.id='imed-priorities-status';status.style.cssText='background:#fff;color:#222;padding:8px;border:1px solid #888;max-width:420px;white-space:normal;font:13px sans-serif';status.textContent='IMED Priorities 3.1.21 آماده است';
+  const status=document.createElement('div');status.id='imed-priorities-status';status.style.cssText='background:#fff;color:#222;padding:8px;border:1px solid #888;max-width:420px;white-space:normal;font:13px sans-serif';status.textContent='IMED Priorities 3.1.22 آماده است';
   controls.style.cssText='position:fixed;bottom:8px;left:8px;z-index:99999;display:flex;flex-direction:column;gap:5px;background:#fff;padding:6px;border:1px solid #777';
   controls.append(status);
   for(const [label,fn] of [['▶ شروع خودکار',start],['▤ نمایش ۴۵۳ فاکتور',previewPriorityQueue],['■ توقف',stop]]){
     const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=async()=>{status.textContent='در حال اجرا: '+label;try{await fn();const state=session();status.textContent=state?.error?('خطا: '+state.error+' | '+String(state.errorStack||'').split('\n').slice(0,2).join(' ')):('مرحله: '+(state?.phase||'آماده')+' | بررسی‌شده: '+(state?.cursor||0)+'/453 | ردشده: '+(state?.skipped?.length||0)+' | رسید ثبت تأییدشده: '+Object.keys(receipts()).length);}catch(e){status.textContent='خطا: '+e.message+' | '+(e.stack||'').split('\n').slice(0,2).join(' ');console.error('[IMED Priorities]',e);}};controls.append(b);
   }
   document.body.append(controls);
-  status.textContent='IMED Priorities v3.1.21 | '+(isList()?'فهرست توزیع':location.pathname.toLowerCase()===form.toLowerCase()?'فرم ثبت توزیع':'صفحه دیگر: '+location.pathname);
+  status.textContent='IMED Priorities v3.1.22 | '+(isList()?'فهرست توزیع':location.pathname.toLowerCase()===form.toLowerCase()?'فرم ثبت توزیع':'صفحه دیگر: '+location.pathname);
   setTimeout(tick,700);
   window.Sys?.WebForms?.PageRequestManager?.getInstance()?.add_endRequest(()=>setTimeout(tick,500));
   setInterval(()=>{const s=session();if(s?.phase==='done'&&localStorage.getItem(key+'.owner')===s.owner)localStorage.removeItem(key+'.owner');if(s?.on&&['header','attached'].includes(s.phase))tick();},4000);
