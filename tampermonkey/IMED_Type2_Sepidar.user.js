@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name IMED Type 2 Sepidar
 // @namespace https://github.com/mahdi2028git/imed-manager
-// @version 2.69
+// @version 2.70
 // @description Type-2 document lookup helper, chronological fiscal invoices, safe copy/import; temporary save only
 // @description Chronological fiscal-period invoice queue (97 to 405), reviewed IMED draft only, no final issue
 // @updateURL https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Type2_Sepidar.user.js
@@ -21,7 +21,7 @@
   const pageInfo = () => ({
     origin: location.origin, path: location.pathname,
     readyState: document.readyState, topFrame: window === window.top,
-    ircField: Boolean($('txt_IRC')), searchButton: Boolean($('btn_search')),
+    ircField: Boolean($('txt_IRC')), supplierTypeField: Boolean($('drpType')), searchButton: Boolean($('btn_search')),
     form: Boolean(document.getElementById('aspnetForm')),
     resultsTable: Boolean($('GV_IRC')), draftTable: Boolean($('GV_transfer')),
     invoiceField: Boolean($('txt_InvoiceNo')), invoiceDateField: Boolean($('Date_InvoiceDate')),
@@ -60,6 +60,74 @@
   if(correctPage()) {try { state = JSON.parse(sessionStorage.getItem(KEY) || sessionStorage.getItem("IMED.draft.sepidar.v36")); } catch {}}
   const save = () => sessionStorage.setItem(KEY,JSON.stringify(state));
   const set = (el,v) => {el.value=String(v);el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));};
+  // Supplier type is a search filter, not the recipient TypeID. Import the
+  // historical IRC/InventoryID pairs locally; do not publish invoice data.
+  const PROVIDER_KEY='IMED.supplier-type-map.v1';
+  const providerCode = value => /^[1-5]$/.test(norm(value)) ? norm(value) : '';
+  const providerPairKey = (irc,id) => irc+'|'+id;
+  const providerData = () => {
+    try { return JSON.parse(localStorage.getItem(PROVIDER_KEY)||'null'); } catch { return null; }
+  };
+  const importSupplierTypes = raw => {
+    const input=typeof raw==='string'?JSON.parse(raw):raw;
+    const types=Object.create(null), conflicts=new Set();
+    const add=(irc,id,type)=>{
+      irc=norm(irc);id=norm(id);type=providerCode(type);
+      if(!ircOK(irc)||!/^\d{1,14}$/.test(id)||!type)return;
+      const key=providerPairKey(irc,id);
+      if(types[key]&&types[key]!==type)conflicts.add(key);
+      else types[key]=type;
+    };
+    if(input?.v===1&&Array.isArray(input.pairs)){
+      if(input.pairs.length>100000)fail('Too many supplier-type pairs.');
+      for(const pair of input.pairs)if(Array.isArray(pair)&&pair.length===3)add(...pair);
+    }else if(Array.isArray(input)&&input.length<=10000){
+      for(const invoice of input)for(const row of (Array.isArray(invoice?.rows)?invoice.rows:[])){
+        if(!Array.isArray(row.ids)||!Array.isArray(row.inventorySupplierTypes))continue;
+        const ids=new Set(row.ids.map(norm));
+        for(const entry of row.inventorySupplierTypes)
+          if(ids.has(norm(entry?.inventoryId)))add(row.irc,entry.inventoryId,entry.supplierTypeId);
+      }
+    }else fail('Invalid supplier-type JSON.');
+    for(const key of conflicts)delete types[key];
+    const count=Object.keys(types).length;
+    if(!count)fail('No unambiguous IRC/InventoryID supplier types in the file.');
+    if(state?.lines?.length&&!state.finished)fail('Finish or review the current invoice before replacing supplier data.');
+    localStorage.setItem(PROVIDER_KEY,JSON.stringify({types}));
+    return {pairs:count,conflicts:conflicts.size};
+  };
+  const providerGroups = (irc,ids,types) => {
+    const out=Object.create(null);
+    for(const id of ids){
+      const type=providerCode(types?.[providerPairKey(irc,id)]);
+      if(!type)continue;
+      (out[type]??=[]).push(id);
+    }
+    return out;
+  };
+  const supplierControl = () => {
+    const el=$('drpType');
+    if(el?.tagName!=='SELECT'||el.form!==document.getElementById('aspnetForm')||
+       el.name!=='ctl00$MainContent$drpType'||el.matches(':disabled'))
+      fail('Original supplier-type selector is unavailable; no search requested.');
+    return el;
+  };
+  const verifySupplierSelection = (control,type,change) => {
+    if(!providerCode(type))fail('Unknown supplier type; no search requested.');
+    const options=Array.from(control.options).filter(o=>norm(o.value)===type&&!o.disabled&&!o.parentElement?.matches?.('optgroup:disabled'));
+    if(options.length!==1)fail('Supplier type option unavailable or ambiguous: '+type);
+    if(change&&norm(control.value)!==type)set(control,options[0].value);
+    if(norm(control.value)!==type)fail('Live supplier filter does not match: '+type);
+  };
+  const searchGroup = (line,type) => line.providerGroups?.[type]||[];
+  const requireSearch = (line,id) => {
+    const attempt=state?.searchAttempt, type=attempt?.type;
+    if(attempt?.index!==state.index||attempt?.irc!==line.irc||!searchGroup(line,type).length||
+       norm($('txt_IRC').value)!==line.irc||(id&&!searchGroup(line,type).includes(id)))
+      fail('Search the matching IRC and supplier type first.');
+    verifySupplierSelection(supplierControl(),type,false);
+    return type;
+  };
   // Only the original ASP.NET inputs in the matched transfer row are writable.
   const transferInputs = r => {
     const form=document.getElementById('aspnetForm');
@@ -84,7 +152,7 @@
   };
   const selectInventory = id => {
     const l=guard();id=norm(id);
-    if(norm($('txt_IRC').value)!==l.irc)fail('Search correct IRC first.');
+    requireSearch(l,id);
     const table=$('GV_IRC'), form=document.getElementById('aspnetForm');
     if(!table)fail('Search result table is missing.');
     const matches=found().filter(r=>r.id===id&&r.irc===l.irc&&l.ids.includes(id));
@@ -118,19 +186,27 @@
     if(state.approval?.alloc?.some(x=>!l.ids.includes(x.id)))fail('BLOCKED: prior allocation is not date-valid.');
     return l;
   };
-  const requestSearch = (recoveries=0) => {
-    check(); if(state?.tempSave)fail('Temporary save already requested; review the document.'); const line=temporalGuard(); if(!ircOK(line.irc))fail('Invalid IRC.');
+  const requestSearch = (recoveries=0,wantedType) => {
+    check(); if(state?.tempSave)fail('Temporary save already requested; review the document.');
+    const line=temporalGuard(), type=wantedType||Object.keys(line.providerGroups||{})[0];
+    if(!ircOK(line.irc)||!searchGroup(line,type).length)fail('No verified supplier filter for this IRC.');
     if($('btn_search').disabled)fail('Search disabled.');
     if(found().some(r=>r.box.checked))fail('Uncheck selected search rows first.');
+    const control=supplierControl();
+    // Leave the portal default untouched for importers; reset it only if
+    // a preceding search selected a different supplier type.
+    verifySupplierSelection(control,type,true);
+    if(!control.isConnected||control!==supplierControl())fail('Supplier filter is refreshing; no search requested.');
     set($('txt_IRC'),line.irc);
-    state.searchAttempt={irc:line.irc,index:state.index,status:'requested',recoveries};
+    verifySupplierSelection(control,type,false);
+    state.searchAttempt={irc:line.irc,type,index:state.index,status:'requested',recoveries};
     save(); $('btn_search').click();
-    return 'Search requested; rerun snippet after navigation.';
+    return 'Search requested (IRC '+line.irc+', supplier type '+type+'); wait for the response.';
   };
-  const search = () => requestSearch(0);
+  const search = type => requestSearch(0,type===undefined?undefined:providerCode(type)||fail('Invalid supplier type.'));
   const plan = () => {
     if(!correctPage()) {diagnose();fail('Wrong page/context.');}
-    const line=temporalGuard(); const rows=found().filter(r=>r.irc===line.irc && line.ids.includes(r.id) && r.remaining>0 && !r.box.matches(':disabled'));
+    const line=temporalGuard(); const rows=(()=>{try{const type=requireSearch(line);return found().filter(r=>r.irc===line.irc && searchGroup(line,type).includes(r.id) && r.remaining>0 && !r.box.matches(':disabled'));}catch{return [];}})();
     const existing=draft();
     const unrelated=existing.filter(r=>!state.lines.some(l=>l.irc===r.irc && l.ids.includes(r.id)));
     const candidates=rows.map(({box,...r})=>({...r,alreadyInDraft:existing.some(x=>x.id===r.id)}));
@@ -235,14 +311,20 @@
     const g=matches[0]; if(!g.rows.length)fail('Source invoice lines missing.');
     if(sourceDate(g.date).startsWith('1405/'))fail('1405: exact invoice/inventory reconciliation pending; draft blocked.');
     if(!isType2Hospital(g.customer))fail('TypeID=2 only: hospital recipient could not be established.');
-    const lines=[];
+    const types=providerData()?.types;
+    if(!types)fail('Import the supplier-type JSON once before using this invoice.');
+    const lines=[], unavailable=[];
     for(const r of g.rows.filter(r=>POSITIVE_IRCS.has(r.irc)&&r.ids.length)){
       const irc=r.irc, ids=r.ids.slice();
       if(!ircOK(irc)||!ids.length){console.warn('Skipped: missing IRC or inventory ID',g.no,r.product);continue;}
       if(!Number.isSafeInteger(r.quantity)||r.quantity<=0||!Number.isSafeInteger(r.price)||r.price<=0)continue;
       const entryDates=Object.fromEntries(ids.map(id=>[id,sourceDate(r.distributionDates?.[id])]));
-      lines.push({no:g.no,date:g.date,customer:g.customer,product:r.product,irc,quantity:r.quantity,rawPrice:r.price,receiver:g.customer,ids,entryDates,verified:false});
+      const groups=providerGroups(irc,ids,types);
+      const known=Object.values(groups).flat();
+      if(!known.length){unavailable.push(irc);continue;}
+      lines.push({no:g.no,date:g.date,customer:g.customer,product:r.product,irc,quantity:r.quantity,rawPrice:r.price,receiver:g.customer,ids:known,entryDates,providerGroups:groups,hasUnknownSupplier:known.length<ids.length,verified:false});
     }
+    if(unavailable.length){console.warn('Supplier type needs review; invoice skipped without submission:',g.no,unavailable);return null;}
     if(!lines.length){console.warn("No eligible lines; no registration.");return null;}
     if(state?.lines?.length)sessionStorage.setItem(KEY+'.backup.'+Date.now(),JSON.stringify(state));
     state={lines,index:0,startDate:START_DATE,temporalPolicyVersion:2};save();return resume();
@@ -261,7 +343,7 @@
   };
   const add = id => {
     const l=guard(); id=norm(id);
-    if(norm($('txt_IRC').value)!==l.irc)fail('Search correct IRC first.');
+    requireSearch(l,id);
     const rows=found(), matches=rows.filter(r=>r.id===id&&r.irc===l.irc&&l.ids.includes(id));
     if(matches.length!==1)fail('InventoryID not uniquely matched.');
     const r=matches[0], btn=$('Btn_Add');
@@ -286,7 +368,9 @@
   const selectAllocation = (alloc,l) => {
     temporalGuard(l);
     const form=document.getElementById('aspnetForm'), table=$('GV_IRC');
-    if(!table||norm($('txt_IRC').value)!==l.irc)fail('Search correct IRC first.');
+    if(!table)fail('Search result table unavailable.');
+    const type=requireSearch(l);
+    if(alloc.some(x=>!searchGroup(l,type).includes(x.id)))fail('Allocation spans supplier filters; review manually.');
     const all=Array.from(table.querySelectorAll('input[type="checkbox"]'));
     const targets=alloc.map(a=>{
       const matches=found().filter(r=>r.id===a.id&&r.irc===l.irc&&l.ids.includes(r.id));
@@ -463,6 +547,7 @@
       const l=state.lines[state.index];
       if(!l||state.approval||unknown.length!==1||!l.ids.map(String).includes(String(unknown[0].id))||String(l.irc)!==String(unknown[0].irc)||!Number.isSafeInteger(l.quantity)||l.quantity<=0||unknown[0].remaining<l.quantity||!Number.isSafeInteger(l.rawPrice)||l.rawPrice<=0||norm($('txt_InvoiceNo')?.value)&&norm($('txt_InvoiceNo')?.value)!==l.no)fail('Unexpected existing draft; no overwrite. Inventory: '+unknown.map(r=>r.id+'/'+r.irc).join(', '));
       const r=unknown[0];
+      if(!Object.values(l.providerGroups||{}).some(ids=>ids.includes(r.id)))fail('Existing draft uses an unverified supplier type.');
       if((num(r.qty.value)>0&&num(r.qty.value)!==l.quantity)||(num(r.price.value)>0&&num(r.price.value)!==l.rawPrice))fail('Existing draft quantity or price differs; no overwrite.');
       state.approval={index:state.index,irc:l.irc,alloc:[{id:r.id,irc:r.irc,quantity:l.quantity,price:l.rawPrice}]};save();return resume();
     }
@@ -470,6 +555,7 @@
       const first=state.lines[0], form=document.getElementById('aspnetForm');
       const invoice=$('txt_InvoiceNo'),date=$('Date_InvoiceDate');
       if(!known.length)return 'No available stock.';
+      if(state.providerReview?.length)fail('Unresolved supplier-type allocation remains. Review this draft; not saved.');
       if(rows.length!==known.length)fail('Draft row count mismatch.');
       for(const x of known){const r=rows.find(r=>r.id===x.id&&r.irc===x.irc);if(!r||r.remaining<x.quantity||r.qty.disabled||r.price.disabled||r.qty.readOnly||r.price.readOnly)fail('Draft mismatch '+x.id);}
       const type=document.querySelector('input[name="ctl00$MainContent$rbtnCenterTypeLevel1"][value="2"]');
@@ -495,17 +581,41 @@
       const missing=a.alloc.filter(x=>!rows.some(r=>r.id===x.id&&r.irc===x.irc));
       if(!missing.length)return advance();
       if(a.pending){if(!rows.some(r=>r.id===a.pending&&r.irc===l.irc))fail('Add not confirmed after refresh: '+a.pending);delete a.pending;save();}
-      if(norm($('txt_IRC').value)!==l.irc||!found().some(r=>r.id===missing[0].id)){delete state.searchAttempt;save();return requestSearch();}
-      const x=missing[0],btn=$('Btn_Add');if(!btn||btn.disabled)fail('Add unavailable.');
+      const x=missing[0];
+      const desired=Object.keys(l.providerGroups||{}).find(type=>searchGroup(l,type).includes(x.id));
+      if(!desired)fail('Approved warehouse supplier type no longer verified.');
+      if(state.searchAttempt?.type!==desired||state.searchAttempt?.index!==state.index)return requestSearch(0,desired);
+      requireSearch(l,x.id);
+      if(!found().some(r=>r.id===x.id&&r.irc===l.irc)){
+        if(state.searchAttempt.recoveries>=1)fail('Approved warehouse was not returned with its supplier filter.');
+        return requestSearch(1,desired);
+      }
+      const btn=$('Btn_Add');if(!btn||btn.disabled)fail('Add unavailable.');
       selectInventory(x.id);a.pending=x.id;save();btn.click();return 'Add requested; awaiting refresh.';
     }
-    if(state.searchAttempt?.index!==state.index)return requestSearch();
-    if(norm($('txt_IRC').value)!==l.irc)fail('Search response IRC mismatch.');
-    const cached=negativeRead().ircs[l.irc];
-    if(cached && !rows.some(r=>r.irc===l.irc))return advance('Previously searched IRC: '+cached.reason);
-    const candidates=found().filter(r=>r.irc===l.irc&&l.ids.includes(r.id)&&r.remaining>0&&!r.box.disabled&&!rows.some(x=>x.id===r.id));
+    const types=Object.keys(l.providerGroups||{});
+    if(!types.length)fail('Old or unverified supplier data. Review the existing form and load the invoice again.');
+    const attempt=state.searchAttempt;
+    const batch=batchRead();
+    const misses=batch?.running?(batch.supplierMisses||{}):{};
+    const uncached=type=>!misses[providerPairKey(l.irc,type)]||rows.some(r=>r.irc===l.irc);
+    if(attempt?.index!==state.index||!types.includes(attempt?.type)){
+      const first=types.find(uncached);
+      if(first)return requestSearch(0,first);
+      if(l.hasUnknownSupplier||types.length>1)(state.providerReview??=[]).push(l.irc);
+      return advance('No results for known supplier types in this batch');
+    }
+    const type=requireSearch(l);
+    const live=found().filter(r=>r.irc===l.irc);
+    const candidates=live.filter(r=>searchGroup(l,type).includes(r.id)&&r.remaining>0&&!r.box.disabled&&!rows.some(x=>x.id===r.id));
     const alloc=allocate(candidates,l.quantity);
-    if(!alloc.length)return advance('No sufficient unused authorized stock');
+    if(!alloc.length){
+      if(batch?.running&&!live.length){(batch.supplierMisses??={})[providerPairKey(l.irc,type)]=true;batchWrite(batch);}
+      const next=types.slice(types.indexOf(type)+1).find(uncached);
+      if(next)return requestSearch(0,next);
+      if(l.hasUnknownSupplier||types.length>1)(state.providerReview??=[]).push(l.irc);
+      return advance('No single verified supplier filter has sufficient authorized stock; review split or unknown types');
+    }
     state.approval={index:state.index,irc:l.irc,alloc:alloc.map(x=>({id:x.id,irc:l.irc,quantity:x.quantity,price:l.rawPrice}))};save();return resume();
   };
   // Manual recovery may be repeated; no automatic resubmission.
@@ -516,7 +626,7 @@
     if($('GV_transfer')||$('btn_Temp')||$('txt_InvoiceNo')||$('Date_InvoiceDate'))fail('A draft control is present; review it instead.');
     if(state.lines.length!==1||!Array.isArray(a.alloc)||!a.alloc.length||new Set(a.alloc.map(x=>x.id)).size!==a.alloc.length||a.alloc.some(x=>!l.ids.includes(x.id)||!Number.isSafeInteger(x.quantity)||x.quantity<=0)||a.alloc.reduce((s,x)=>s+x.quantity,0)!==l.quantity||!Number.isSafeInteger(a.price)||a.price<=0)fail('Invalid prior approved allocation.');
     if(found().some(r=>r.box.checked))fail('Search checkboxes already selected; review manually.');
-    const matches=norm($('txt_IRC').value)===l.irc && a.alloc.every(x=>found().filter(r=>r.id===x.id&&r.irc===l.irc&&r.remaining>=x.quantity&&!r.box.matches(':disabled')).length===1);
+    const matches=(()=>{try{return a.alloc.every(x=>{requireSearch(l,x.id);return found().filter(r=>r.id===x.id&&r.irc===l.irc&&r.remaining>=x.quantity&&!r.box.matches(':disabled')).length===1;});}catch{return false;}})();
     if($('btn_search').matches(':disabled'))fail('Search disabled.');
     const history=Array.isArray(state.missingDraftRecoveryHistory)?state.missingDraftRecoveryHistory:[];
     if(state.missingDraftRecovery)history.push(state.missingDraftRecovery);
@@ -618,19 +728,9 @@
     state=null;save();
     return snapshot;
   };
-  // Persistent negative-result journal. Scoped to this IMED distributor/browser.
-  // Never confuse a search miss with successful registration.
-  const NEGATIVE_KEY='IMED.search-negative.v268';
-  const negativeRead=()=>{try{const x=JSON.parse(localStorage.getItem(NEGATIVE_KEY)||'{"ircs":{},"invoices":{}}');return {ircs:x.ircs||{},invoices:x.invoices||{}}}catch{return {ircs:{},invoices:{}}}};
-  const negativeWrite=x=>localStorage.setItem(NEGATIVE_KEY,JSON.stringify(x));
-  const rememberNegativeInvoice=(key,lines)=>{
-    const x=negativeRead(),now=new Date().toISOString();
-    if(key&&key!=='unknown')x.invoices[key]={at:now,reason:'no-available-stock'};
-    for(const l of lines||[])if(ircOK(l.irc))x.ircs[l.irc]={at:now,reason:l.reason||'no-eligible-stock'};
-    negativeWrite(x);
-  };
   const batchStop=()=>{const b=batchRead();if(b){b.running=false;b.stage='paused';batchWrite(b)}return batchStatus()};
   const batchStart=()=>{
+    if(!providerData()?.types)fail('ابتدا فایل JSON نوع تأمین‌کننده‌ها را بارگذاری کنید.');
     if(!pdfOrder().length)fail('ابتدا فایل JSON ترتیب فاکتورهای PDF را از پنل بارگذاری کنید.');
     check();
     const existing=batchRead();
@@ -660,6 +760,8 @@
     if(state?.lines?.length){
       if(state.temporalPolicyVersion!==2){b.running=false;b.stage='old-state-blocked';batchWrite(b);return b}
       try{const result=resume();
+        // The same-page handler may have recorded a type-scoped search miss.
+        const misses=batchRead()?.supplierMisses;if(misses)b.supplierMisses=misses;
         if(result==='No available stock.'){
           if(draft().length || found().some(x=>x.box.checked) || norm($('txt_InvoiceNo')?.value)){
             b.running=false;b.stage='manual-review-existing-form';b.lastResult='No stock, but form is not empty';batchWrite(b);return b;
@@ -667,7 +769,7 @@
           const invoice=state.invoice||{}, key=invoice.key||invoiceKeyOf(state.lines[0])||b.current?.key||'unknown';
           const item=priorityQueue().find(x=>x.key===key);
           b.processed.push({key,no:invoice.no||state.lines[0]?.no,date:invoice.date||state.lines[0]?.date,stage:'skipped-no-available-stock',skippedLines:state.skipped||[]});
-          rememberNegativeInvoice(key,state.skipped||[]);
+          // A miss under one supplier type never permanently blocks another type or batch.
           if(item){const position=priorityQueue().findIndex(x=>x.key===key);b.cursor=Math.max(b.cursor,position+1);}
           sessionStorage.setItem(KEY+'.no-stock.'+Date.now(),JSON.stringify(state));
           state=null;save();delete b.current;b.stage='skipped-no-available-stock';b.lastResult='No available stock; advancing';batchWrite(b);
@@ -681,7 +783,6 @@
     if(!Array.isArray(unresolved))unresolved=[];
     while(b.cursor<q.length){
       const item=q[b.cursor++];
-      if(negativeRead().invoices[item.key]){b.processed.push({...item,stage:'skipped-previously-searched-no-stock'});batchWrite(b);continue;}
       if(unresolved.some(x=>String(x.invoice)===String(item.no))){b.processed.push({...item,stage:'skipped-unverified-prior-save'});batchWrite(b);continue;}
       if(b.processed.some(x=>x.key===item.key||(x.no===item.no&&x.date===item.date)))continue;
       if(isUncertainItem(item)){b.processed.push({...item,stage:'skipped-unverified-prior-save'});batchWrite(b);continue;}
@@ -892,7 +993,7 @@
     return ledger;
   };
   const reconciliation1405=()=>({snapshot:'2026-12-02',inventoryCount:64,ircCount:34,remaining:562529,confirmedOutgoingDocuments:8,confirmedOutgoingQuantity:722,unresolvedInventoryIds:['2190574','2075943','1974518','1974517'],status:'REVIEW_ONLY',report:'https://chatgpt.com/space/page_a8a57509fdfc81918e4b5a0929db3443'});
-  window.IMED={reconciliation1405,pdfLedger,unifiedQueue,priorityQueue,importPriority,fifoPreview,fifoLedger,fifoConfirm,batchStart,batchStop,batchStatus,batchTick,receiverStep,repairDraft,resume,batchAudit,queue,list,review,helperImport,helperQueue,helperFindDocument,helperCopyText,
+  window.IMED={importSupplierTypes,reconciliation1405,pdfLedger,unifiedQueue,priorityQueue,importPriority,fifoPreview,fifoLedger,fifoConfirm,batchStart,batchStop,batchStatus,batchTick,receiverStep,repairDraft,resume,batchAudit,queue,list,review,helperImport,helperQueue,helperFindDocument,helperCopyText,
     fiscalKey:invoiceKeyOf,fiscalPeriod:fiscalPeriodOf,saleDateReview,load,loadText,loadInvoice:(no,date)=>load({no,date}),plan,unitRials,status:()=>!state?.lines?.length?{stage:'not-started'}:state?.temporalPolicyVersion!==2?{stage:'old-state-blocked'}:state?.tempSave?state.tempSave:state.finished?{stage:'filled'}:state.lines.some(x=>!x.ids?.length)?{stage:'no-date-valid-stock',lines:state.lines}:plan(),temporaryStatus,retryTemporary,recoverMissingDraft,search,add,fill,diagnose,retryAuto,checkboxes:checkboxReport,selectInventory,allocation:()=>{const l=selected();const a=allocate(plan().candidates,l.quantity);console.table(a);return a;}};
   // Mobile-friendly controls: no developer console required; no final issue action.
   const mobileControls=()=>{
@@ -900,7 +1001,7 @@
     const panel=document.createElement('div');panel.id='imed-mobile-controls-v240';
     panel.style.cssText='position:fixed;bottom:8px;right:8px;z-index:2147483647;background:#172338;color:white;padding:8px;border-radius:12px;box-shadow:0 2px 14px #0008;width:min(290px,calc(100vw - 24px));font:13px sans-serif;direction:rtl';
     const bar=document.createElement('div');bar.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:8px';
-    const title=document.createElement('span');title.textContent='IMED v2.69 | فروش سپیدار';
+    const title=document.createElement('span');title.textContent='IMED v2.70 | فروش سپیدار';
     const toggle=document.createElement('button');toggle.type='button';toggle.textContent='−';toggle.setAttribute('aria-label','جمع کردن پنل');
     toggle.style.cssText='background:#fff;color:#172338;border:0;border-radius:7px;padding:4px 10px;font-size:18px';
     bar.append(title,toggle);panel.append(bar);
@@ -913,6 +1014,19 @@
     upload.setAttribute('aria-label','بارگذاری ترتیب فاکتورها از PDF');
     upload.onchange=async()=>{try{const file=upload.files?.[0];if(!file)return;const result=importPdfOrder(await file.text());output.textContent='ترتیب PDF بارگذاری شد: '+result.imported+' فاکتور؛ اولین: '+result.first;}catch(e){output.textContent='خطای فایل ترتیب PDF: '+e.message;}};
     content.insertBefore(upload,buttons);
+    const supplierUpload=document.createElement('input');supplierUpload.type='file';supplierUpload.accept='.json,application/json';
+    supplierUpload.style.cssText=upload.style.cssText;
+    supplierUpload.setAttribute('aria-label','بارگذاری داده نوع تأمین‌کننده');
+    supplierUpload.title='JSON نوع تأمین‌کننده';
+    const supplierLabel=document.createElement('label');supplierLabel.textContent='نوع تأمین‌کننده (JSON)';supplierLabel.append(supplierUpload);
+    supplierUpload.onchange=async()=>{try{
+      const file=supplierUpload.files?.[0];if(!file)return;
+      if(file.size>8_000_000)fail('Supplier-type JSON exceeds 8 MB.');
+      const result=importSupplierTypes(await file.text());
+      output.textContent='نوع تأمین‌کننده بارگذاری شد: '+result.pairs+' تطبیق؛ موارد متعارض کنار گذاشته شد: '+result.conflicts;
+    }catch(e){output.textContent='خطای نوع تأمین‌کننده: '+e.message;}
+    finally{supplierUpload.value='';}};
+    content.insertBefore(supplierLabel,buttons);
     action('▶ شروع',()=>IMED.batchStart());
     action('■ توقف',()=>IMED.batchStop());
     action('ادامه',()=>IMED.resume());
@@ -927,7 +1041,7 @@
     const d=diagnose();
     // Keep the large legacy helper hidden; the compact mobile control panel is restored.
     if(!correctPage() || !d.ircField || !d.searchButton || !d.form) {
-      console.warn('IMED v2.45 loaded; page controls not ready. No operation performed. Run IMED.diagnose().');
+      console.warn('IMED v2.70 loaded; page controls not ready. No operation performed. Run IMED.diagnose().');
       return;
     }
     if(batchRead()?.running && state?.lines?.length && state.temporalPolicyVersion===2) { window.setTimeout(()=>{if(batchRead()?.running)batchTick()},1200); }
@@ -935,6 +1049,6 @@
     else { batchAudit(); console.info('IMED: preflight only; date and duplicate checks disabled; no automatic submission.'); }
   };
   if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',()=>{mobileControls();boot()},{once:true}); else {mobileControls();boot();}
-  return 'IMED v2.59 installed (embedded reference data, compact mobile panel)';
+  return 'IMED v2.70 installed (embedded reference data, compact mobile panel)';
 })()
 ;
