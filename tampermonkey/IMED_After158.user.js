@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         IMED Priorities — ثبت خودکار بر اساس اولویت‌ها
 // @namespace    https://github.com/mahdi2028git/imed-manager
-// @version      3.1.0
+// @version      3.1.1
 // @updateURL    https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_After158.user.js
 // @downloadURL  https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_After158.user.js
 // @match        https://register.imed.ir/SaleDistribution/Dist/*
@@ -101,7 +101,7 @@
       if (!file) continue;
       const digest=await crypto.subtle.digest('SHA-256',await file.arrayBuffer());
       const hash=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
-      requireThat(hash===g.sha256,'محتوای پیوست عوض شده: '+g.file);
+      if(g.sha256 && hash!==g.sha256){log('پیوست اختیاری با هش مورد انتظار تطبیق ندارد',g.no);continue;}
       await input(g.file||prefix,file);
     }
     await input('queue',q); return q;
@@ -219,7 +219,7 @@
       while(s.cursor<q.length&&(s.history[q[s.cursor].date.slice(0,4)+'|'+q[s.cursor].no]||receipts()[q[s.cursor].date+'|'+q[s.cursor].no]))s.cursor++;
       if(s.cursor>=q.length){s.on=false;s.phase='done';save(s);localStorage.removeItem(key+'.owner');log('صف پایان یافت');return;}
       requireThat(!draft().length&&!text(el('txt_InvoiceNo')?.value),'فرم قبلی هنوز ردیف دارد');
-      Object.assign(s,{phase:'search',line:0,alloc:[],last:0,recoveryCount:0});save(s);
+      Object.assign(s,{phase:'search',line:0,alloc:[],last:0,recoveryCount:0,attachmentAttempted:false,attachment:null});save(s);
     }
     const g=q[s.cursor];requireThat(g,'فاکتور جاری پیدا نشد');
     if(g.date.startsWith('1405/')) requireThat(g.match_status==='confirmed'&&g.lines.every(x=>Array.isArray(x.inventory_ids)&&x.inventory_ids.length),'صف قدیمی ۱۴۰۵ معتبر نیست؛ داده جدید لازم است');
@@ -297,7 +297,7 @@
     requireThat(dateOf(el('Date_InvoiceDate').value)===g.date&&el('txt_InvoiceNo').value===g.no,'شماره یا تاریخ تغییر کرده');
     // Attachments are optional. Missing files or unavailable upload controls never block the invoice.
     const file=await input(g.file||g.date.slice(2,4)+'_'+g.no);
-    if(file instanceof File && s.phase!=='attached' && !s.attachment){
+    if(file instanceof File && s.phase!=='attached' && !s.attachment && !s.attachmentAttempted){
       try {
         const docType=el('drp_Doc');
         const opt=Array.from(docType?.options||[]).find(o=>text(o.text)==='فاکتور فروش');
@@ -309,9 +309,9 @@
           upload.dispatchEvent(new Event('change',{bubbles:true}));
           await delay(1200);
           if(!session()?.on)return;
-          return action(s,'attached',btn);
+          s.attachmentAttempted=true;save(s);return action(s,'attached',btn);
         }
-      }catch(e){log('پیوست اختیاری انجام نشد',g.no);}
+      }catch(e){s.attachmentAttempted=true;save(s);log('پیوست اختیاری انجام نشد',g.no);}
     }
     const attachments=rows(el('Dist_FileManagerControl_Qouta_GV_Files')).filter(r=>r.querySelector('a'));
     const attached=attachments.find(r=>cells(r).includes(g.file));
@@ -364,7 +364,8 @@
     folder.click();
   }
   function stop(){const s=session();if(s){s.on=false;save(s);}log('متوقف شد');}
-  window.IMED158={start,stop,status:session,receipts};
+  window.IMEDPriorities={start,stop,status:session,receipts};
+  window.IMED158=window.IMEDPriorities;
   const controls=document.createElement('div');controls.dir='rtl';
   controls.style.cssText='position:fixed;bottom:8px;left:8px;z-index:99999;display:flex;gap:5px';
   for(const [label,fn] of [['▶ شروع خودکار',start],['■ توقف',stop]]){
