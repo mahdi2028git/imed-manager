@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         IMED — ثبت خودکار بعد از ۱۵۸
 // @namespace    https://github.com/mahdi2028git/imed-manager
-// @version      3.0.4
+// @version      3.0.5
 // @updateURL    https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_After158.user.js
 // @downloadURL  https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_After158.user.js
 // @match        https://register.imed.ir/SaleDistribution/Dist/*
@@ -161,6 +161,27 @@
     requireThat(session()?.on,'اجرا متوقف شده');
     s.phase=phase;save(s);button.click();
   }
+  // Recover from the portal's duplicate virtual-inventory row error without
+  // leaving the entire queue locked. Never delete rows for an unrelated error.
+  const duplicateRowError = () => /حداقل یکی از آیتم.{0,80}تکراری|کد انبار مجازی.{0,60}تکراری|آیتم.{0,50}تکراری است/.test(text(document.body.innerText));
+  const deleteAllRowsButton = () => Array.from(document.querySelectorAll('input[type="submit"],input[type="button"],button,a'))
+    .find(b => /حذف تمام ردیف.{0,30}(موجود در این سند)?/.test(text(b.value || b.innerText || b.textContent)));
+  async function recoverDuplicate(s,g) {
+    if (!['added','allocate','search'].includes(s.phase) || !duplicateRowError()) return false;
+    s.recoveryCount ||= 0;
+    if (s.recoveryCount >= 1) {
+      s.skipped ||= [];
+      s.skipped.push({invoice:g.no,date:g.date,reason:'خطای تکرار انبار مجازی پس از بازیابی'});
+      s.on=false;s.phase='needs_form_cleanup';
+      s.error='بازیابی ناموفق؛ سند را دستی بررسی کن: '+g.no;
+      save(s);return true;
+    }
+    const btn=deleteAllRowsButton();
+    requireThat(btn && !btn.disabled,'دکمه حذف تمام ردیف‌ها پیدا نشد؛ حذف خودکار انجام نشد');
+    s.recoveryCount++;
+    s.phase='cleanup_pending';save(s);
+    btn.click();return true;
+  }
   async function work(s) {
     if(s.phase==='scan')return scan(s);
     if(s.phase==='issued'&&!document.body.innerText.includes('با موفقیت صادر گردید'))throw Error('صدور باید در فهرست توزیع بررسی شود؛ ارسال دوباره متوقف است');
@@ -169,7 +190,7 @@
       while(s.cursor<q.length&&(s.history[q[s.cursor].date.slice(0,4)+'|'+q[s.cursor].no]||receipts()[q[s.cursor].date+'|'+q[s.cursor].no]))s.cursor++;
       if(s.cursor>=q.length){s.on=false;s.phase='done';save(s);localStorage.removeItem(key+'.owner');log('صف پایان یافت');return;}
       requireThat(!draft().length&&!text(el('txt_InvoiceNo')?.value),'فرم قبلی هنوز ردیف دارد');
-      Object.assign(s,{phase:'search',line:0,alloc:[],last:0});save(s);
+      Object.assign(s,{phase:'search',line:0,alloc:[],last:0,recoveryCount:0});save(s);
     }
     const g=q[s.cursor];requireThat(g,'فاکتور جاری پیدا نشد');
     if(g.date.startsWith('1405/')) requireThat(g.match_status==='confirmed'&&g.lines.every(x=>Array.isArray(x.inventory_ids)&&x.inventory_ids.length),'صف قدیمی ۱۴۰۵ معتبر نیست؛ داده جدید لازم است');
@@ -181,6 +202,14 @@
       s.cursor++;s.phase='next';save(s);location.assign(form);return;
     }
     requireThat(location.pathname===form,'صفحه ثبت توزیع باز نیست');
+    if (s.phase==='cleanup_pending') {
+      if (draft().length) {
+        requireThat(deleteAllRowsButton(),'حذف ردیف‌ها تأیید نشد؛ بررسی دستی لازم است');
+        return;
+      }
+      s.line=0;s.alloc=[];s.phase='search';save(s);
+    }
+    if(await recoverDuplicate(s,g))return;
     const line=g.lines[s.line];
     if(s.phase==='search'){
       if(line){set(el('txt_IRC'),line.irc);return action(s,'allocate',el('btn_search'));}
