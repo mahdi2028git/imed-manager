@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         IMED — ثبت خودکار بعد از ۱۵۸
 // @namespace    https://github.com/mahdi2028git/imed-manager
-// @version      3.0.2
+// @version      3.0.3
 // @updateURL    https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_After158.user.js
 // @downloadURL  https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_After158.user.js
 // @match        https://register.imed.ir/SaleDistribution/Dist/*
@@ -168,7 +168,21 @@
     }
     if(s.phase==='allocate'){
       requireThat(digits(el('txt_IRC')?.value)===line.irc,'پاسخ جستجو تغییر کرده');
-      const items=allocation(el('GV_IRC'),line,g.date.startsWith('1405/'));
+      let items;
+      try { items=allocation(el('GV_IRC'),line,g.date.startsWith('1405/')); }
+      catch(e) {
+        if (!/موجودی کافی نیست:|کد انبار تأییدشده موجود نیست/.test(e.message)) throw e;
+        s.skipped ||= [];
+        s.skipped.push({invoice:g.no,date:g.date,irc:line.irc,reason:e.message});
+        log('رد شدن فاکتور به علت موجودی ناکافی',g.no,line.irc);
+        if (s.alloc.length || draft().length) {
+          s.on=false;s.phase='needs_form_cleanup';
+          s.error='فاکتور ناقص است؛ فرم باید پاک‌سازی و کنترل شود: '+g.no;
+          save(s);return;
+        }
+        s.cursor++;s.phase='next';s.line=0;s.alloc=[];save(s);
+        location.assign(form);return;
+      }
       const boxes=Array.from(el('GV_IRC').querySelectorAll('input[id$="_CHBox"]'));
       requireThat(!boxes.some(x=>x.checked),'ردیف دیگری از قبل انتخاب شده');
       for(const x of items){
