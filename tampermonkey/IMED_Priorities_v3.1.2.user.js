@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         IMED Priorities — ثبت خودکار بر اساس اولویت‌ها
 // @namespace    https://github.com/mahdi2028git/imed-manager
-// @version      3.1.4
+// @version      3.1.5
 // @updateURL    https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Priorities_v3.1.2.user.js
 // @downloadURL  https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Priorities_v3.1.2.user.js
 // @match        https://register.imed.ir/SaleDistribution/Dist/*
@@ -64,6 +64,16 @@
     requireThat(q.every(g=>Number.isInteger(g.priority_rank)&&g.priority_rank>=1),'رتبه اولویت PDF برای تمام فاکتورها لازم است'); return q.sort((a,b)=>a.priority_rank-b.priority_rank||a.date.localeCompare(b.date)||Number(a.no)-Number(b.no));
   }
   // Public manifest supplies ordering only; full invoice/receiver data must remain local.
+  // Invoice dataset is bundled in this repository, separate from the priority manifest.
+  // Read-only until receiver, live inventory and duplicate-registration checks pass.
+  const embeddedQueueURL='https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_453_embedded_queue.json';
+  async function loadEmbeddedInvoices(){
+    const response=await fetch(embeddedQueueURL,{cache:'no-store'});
+    requireThat(response.ok,'دریافت اطلاعات فاکتورها ناموفق بود');
+    const data=await response.json();
+    requireThat(data.registrationEnabled===false && data.invoices?.length===453,'داده فاکتورها معتبر نیست');
+    return data;
+  }
   const priorityManifestURL='https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_453_priority_manifest.json';
   async function mergePriorityManifest(q) {
     const response=await fetch(priorityManifestURL,{cache:'no-store'});
@@ -375,7 +385,7 @@
     folder.click();
   }
   function stop(){const s=session();if(s){s.on=false;save(s);}log('متوقف شد');}
-  window.IMEDPriorities={start,stop,status:session,receipts};
+  window.IMEDPriorities={start,stop,status:session,receipts,loadEmbeddedInvoices};
   window.IMED158=window.IMEDPriorities;
   const controls=document.createElement('div');controls.dir='rtl';
   controls.style.cssText='position:fixed;bottom:8px;left:8px;z-index:99999;display:flex;gap:5px';
