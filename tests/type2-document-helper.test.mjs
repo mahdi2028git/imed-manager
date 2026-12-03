@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const src = readFileSync(new URL('../tampermonkey/IMED_Type2_Sepidar.user.js', import.meta.url), 'utf8');
-assert.match(src, /^\/\/ @version \d+\.\d+$/m);
+assert.match(src, /^\/\/ @version 2\.71$/m);
 const start = src.indexOf('  const isType2Hospital = customer => {');
 const end = src.indexOf('  let helperIndex=null;',start);
 assert.ok(start>0 && end>start);
@@ -51,8 +51,9 @@ const fakeStorage = () => {
   const values=new Map();
   return {getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value)};
 };
-const runFixture = (initial='1',withControl=true,disabledType=null) => {
+const runFixture = (initial='1',withControl=true,disabledType=null,pending=null) => {
   const localStorage=fakeStorage(),sessionStorage=fakeStorage(),form={},clicks=[],changes=[];
+  if(pending)sessionStorage.setItem('IMED.draft.sepidar.v37',JSON.stringify(pending));
   const irc={value:'',form,dispatchEvent(){}};
   const type={value:initial,form,name:'ctl00$MainContent$drpType',tagName:'SELECT',isConnected:true,
     matches:()=>false,dispatchEvent(event){changes.push([event.type,this.value]);},
@@ -60,7 +61,7 @@ const runFixture = (initial='1',withControl=true,disabledType=null) => {
   const search={form,disabled:false,click:()=>clicks.push([irc.value,type.value])};
   const elements={aspnetForm:form,ctl00_MainContent_txt_IRC:irc,ctl00_MainContent_btn_search:search};
   if(withControl)elements.ctl00_MainContent_drpType=type;
-  const document={readyState:'loading',addEventListener(){},getElementById:id=>elements[id]??null,getElementsByName:()=>[]};
+  const document={readyState:'loading',addEventListener(){},querySelector:()=>null,getElementById:id=>elements[id]??null,getElementsByName:()=>[]};
   const window={};window.top=window;
   const location={origin:'https://register.imed.ir',pathname:'/SaleDistribution/Dist/Dist_QuotaDistribution.aspx'};
   const console={info(){},warn(){},log(){},table(){}};
@@ -70,7 +71,7 @@ const runFixture = (initial='1',withControl=true,disabledType=null) => {
     .replace('const POSITIVE_IRCS = new Set([','const POSITIVE_IRCS = new Set(["1111222233334444",');
   const boot=new Function('window','document','location','localStorage','sessionStorage','Event','console',fixtureScript);
   boot(window,document,location,localStorage,sessionStorage,Event,console);
-  return {imed:window.IMED,clicks,changes,type,sessionStorage,localStorage};
+  return {imed:window.IMED,clicks,changes,type,sessionStorage,localStorage,elements,form};
 };
 const fixtureIRC='1111222233334444';
 const importFile={v:1,pairs:[[fixtureIRC,'1000001','1'],[fixtureIRC,'1000002','2'],[fixtureIRC,'1000003','5']]};
@@ -112,3 +113,73 @@ const imported=conflicting.imed.importSupplierTypes([{rows:[{irc:fixtureIRC,ids:
 assert.equal(imported.pairs,1);assert.equal(imported.conflicts,1);
 conflicting.imed.load('97_999999');assert.deepEqual(conflicting.clicks,[[fixtureIRC,'1']]);
 console.log('Supplier-type filter and lookup tests passed');
+
+
+// Uploaded PDF order is a strict batch allowlist, not just a ranking hint.
+const pdfFixture=runFixture();
+const orderKey='IMED.pdf.exact-order.v269';
+assert.ok(pdfFixture.imed.priorityQueue().length>2);
+pdfFixture.localStorage.setItem(orderKey,JSON.stringify(['97_254','97_158','97_217','97_999999']));
+assert.deepEqual(pdfFixture.imed.priorityQueue().map(item=>item.key),['97_254','97_217'],
+  'Only ranked, unregistered entries present in the current ledger are eligible');
+const pendingState={temporalPolicyVersion:2,lines:[{no:'999999',date:'1397/01/02'}],index:0,
+  tempSave:{invoice:'999999',requestedAt:'2026-12-03T00:00:00Z',alloc:[]}};
+const blocked=runFixture('1',true,null,pendingState);
+blocked.localStorage.setItem(orderKey,JSON.stringify(['97_217']));
+blocked.localStorage.setItem('IMED.supplier-type-map.v1',JSON.stringify({types:{}}));
+const stateKey='IMED.draft.sepidar.v37';
+assert.throws(()=>blocked.imed.batchStart(),/خارج از فهرست PDF/);
+assert.throws(()=>blocked.imed.resume(),/خارج از فهرست PDF/);
+assert.equal(blocked.sessionStorage.getItem(stateKey),JSON.stringify(pendingState));
+assert.equal(blocked.localStorage.getItem('IMED.unverified.saves.v1'),null);
+assert.deepEqual(blocked.clicks,[]);
+const batchKey='IMED.batch.v241';
+blocked.sessionStorage.setItem(batchKey,JSON.stringify({running:true,cursor:0,processed:[],current:{key:'97_217'}}));
+assert.equal(blocked.imed.batchTick().stage,'outside-pdf-scope',
+  'A stale in-scope cursor is not allowed to override the saved invoice identity');
+assert.equal(blocked.sessionStorage.getItem(stateKey),JSON.stringify(pendingState));
+assert.deepEqual(blocked.clicks,[]);
+const inScope=runFixture('1',true,null,pendingState);
+inScope.localStorage.setItem(orderKey,JSON.stringify(['97_999999']));
+inScope.sessionStorage.setItem(batchKey,JSON.stringify({running:true,cursor:0,processed:[]}));
+assert.equal(inScope.imed.batchTick().stage,'awaiting-server-save-verification',
+  'An in-scope pending save still needs verification');
+inScope.localStorage.setItem(orderKey,'[]');
+inScope.sessionStorage.setItem(batchKey,JSON.stringify({running:true,cursor:0,processed:[]}));
+assert.equal(inScope.imed.batchTick().stage,'pdf-order-missing',
+  'A running batch cannot broaden scope if the PDF order disappears');
+assert.deepEqual(inScope.clicks,[]);
+console.log('PDF strict batch scope tests passed');
+
+const installDraft = (fixture) => {
+  const p='ctl00$MainContent$GV_transfer$ctl02$';
+  const qty={name:p+'txt_comment',id:(p+'txt_comment').replace(/\$/g,'_'),form:fixture.form,value:'0'};
+  const price={name:p+'txt_Rials',id:(p+'txt_Rials').replace(/\$/g,'_'),form:fixture.form,type:'text',value:'0'};
+  fixture.elements[price.id]=price;
+  const texts=['','1000001','1111222233334444','','','','','','','Model','100','',''];
+  const row={cells:texts.map(textContent=>({textContent})),querySelector:()=>qty,contains:e=>e===price};
+  fixture.elements.ctl00_MainContent_GV_transfer={rows:[row]};
+  return {qty,price};
+};
+const incompleteState={temporalPolicyVersion:2,sourceRowsOmitted:0,index:2,
+  lines:[{no:'217',date:'1397/06/13'},{no:'217',date:'1397/06/13'}],
+  completed:[{alloc:[{id:'1000001',irc:'1111222233334444',quantity:20,price:100}]}],
+  skipped:[{index:1,irc:'1111222233335555',reason:'no live stock'}]};
+const incomplete=runFixture('1',true,null,incompleteState);
+const savedDraft=installDraft(incomplete);
+incomplete.localStorage.setItem(orderKey,JSON.stringify(['97_217']));
+incomplete.sessionStorage.setItem(batchKey,JSON.stringify({running:true,cursor:0,processed:[]}));
+assert.equal(incomplete.imed.batchTick().stage,'manual-review-incomplete-invoice');
+assert.equal(incomplete.sessionStorage.getItem(stateKey),JSON.stringify(incompleteState));
+assert.equal(savedDraft.qty.value,'0');
+assert.equal(savedDraft.price.value,'0');
+assert.deepEqual(incomplete.clicks,[]);
+const omitted=runFixture('1',true,null,{...incompleteState,skipped:[],sourceRowsOmitted:1});
+installDraft(omitted);
+omitted.localStorage.setItem(orderKey,JSON.stringify(['97_217']));
+omitted.sessionStorage.setItem(batchKey,JSON.stringify({running:true,cursor:0,processed:[]}));
+assert.equal(omitted.imed.batchTick().stage,'manual-review-incomplete-invoice');
+assert.deepEqual(omitted.clicks,[]);
+assert.throws(()=>incomplete.imed.resume(),/Type 2 control unavailable/,
+  'The strict incomplete rule does not replace the separate manual-flow checks');
+console.log('Incomplete batch drafts are preserved without temporary save');
