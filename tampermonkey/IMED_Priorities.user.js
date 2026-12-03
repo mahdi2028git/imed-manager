@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         IMED Priorities
+// @name         IMED Priorities — ثبت خودکار بر اساس اولویت‌ها
 // @namespace    https://github.com/mahdi2028git/imed-manager
-// @version      3.1.2
+// @version      3.1.17
 // @updateURL    https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Priorities.user.js
 // @downloadURL  https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Priorities.user.js
 // @match        https://register.imed.ir/SaleDistribution/Dist/*
@@ -13,8 +13,8 @@
   if (window !== window.top) return;
   const base = '/SaleDistribution/Dist/';
   const form = base + 'Dist_QuotaDistribution.aspx';
-  const isList = () => Boolean(el('BtnExcel') && el('txtTrackID') && el('GV_IRC'));
-  const key = 'imed.after158.v3';
+  const isList = () => Boolean(el('GV_IRC') && (el('BtnExcel') || el('txtTrackID')));
+  const key = 'imed.priorities.v3.1.17';
   const el = name => document.getElementById('ctl00_MainContent_' + name);
   const text = value => String(value ?? '').normalize('NFKC').replace(/ي/g,'ی').replace(/ك/g,'ک').replace(/\s+/g,' ').trim();
   const digits = value => text(value).replace(/[۰-۹]/g,c=>String(c.charCodeAt(0)-1776)).replace(/[٠-٩]/g,c=>String(c.charCodeAt(0)-1632));
@@ -25,6 +25,7 @@
   const session = () => JSON.parse(sessionStorage.getItem(key) || 'null');
   const save = s => sessionStorage.setItem(key,JSON.stringify(s));
   const receipts = () => JSON.parse(localStorage.getItem(key+'.receipts') || '{}');
+  const stats = s => ({processed:s?.cursor||0,issued:Object.keys(receipts()).length,skipped:s?.skipped?.length||0,phase:s?.phase||'idle'});
   const db = new Promise((resolve,reject)=>{
     const req=indexedDB.open(key,1);
     req.onupgradeneeded=()=>req.result.createObjectStore('inputs');
@@ -63,6 +64,71 @@
     }
     requireThat(q.every(g=>Number.isInteger(g.priority_rank)&&g.priority_rank>=1),'رتبه اولویت PDF برای تمام فاکتورها لازم است'); return q.sort((a,b)=>a.priority_rank-b.priority_rank||a.date.localeCompare(b.date)||Number(a.no)-Number(b.no));
   }
+  // Public manifest supplies ordering only; full invoice/receiver data must remain local.
+  // Invoice dataset is bundled in this repository, separate from the priority manifest.
+  // Read-only until receiver, live inventory and duplicate-registration checks pass.
+  const embeddedQueueURL='https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_453_embedded_queue.json';
+  async function loadEmbeddedInvoices(){
+    const response=await fetch(embeddedQueueURL,{cache:'no-store'});
+    requireThat(response.ok,'دریافت اطلاعات فاکتورها ناموفق بود');
+    const data=await response.json();
+    requireThat(data.registrationEnabled===false && data.invoices?.length===453,'داده فاکتورها معتبر نیست');
+    return data;
+  }
+  async function previewPriorityQueue() {
+    const data=await loadEmbeddedInvoices();
+    const preview=data.invoices.map((invoice,index)=>({
+      priority:index+1,
+      invoice:invoice.invoiceNumber,
+      date:invoice.date,
+      items:invoice.items?.length||0,
+      requiresReview:!!invoice.requiresReview
+    }));
+    requireThat(preview[0]?.invoice==='1228','اولویت اول با فایل مرجع تطابق ندارد');
+    console.table(preview);
+    log('۴۵۳ فاکتور در دسترس هستند؛ این دستور فقط پیش‌نمایش است و هیچ سندی ارسال نمی‌کند.');
+    return preview;
+  }
+  // The PDF-derived 453 invoices are automatically loaded in their original order.
+  // Missing recipient or ambiguous provider information is never fabricated.
+  async function prepareEmbeddedQueue() {
+    const data=await loadEmbeddedInvoices();
+    requireThat(data.invoices[0]?.invoiceNumber==='1228','اولویت اول PDF باید ۱۲۲۸ باشد');
+    const sepRows=await (async()=>{const response=await fetch('https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/imed_rows_565.json',{cache:'no-store'});requireThat(response.ok,'فایل مشتریان سپیدار دریافت نشد');return response.json();})();
+    const customers=new Map();
+    for(const r of sepRows){const k=dateOf(r.InvoiceDate)+'|'+digits(r.InvoiceNo);if(!customers.has(k))customers.set(k,new Set());if(text(r.Customer))customers.get(k).add(text(r.Customer));}
+    const q=data.invoices.map((g,i)=>{
+      const lines=(g.items||[]).map(x=>({
+        irc:String(x.irc||''),qty:x.quantity,price:x.unitPriceRial,
+        provider_id:x.providerIds?.length===1?Number(x.providerIds[0]):null,
+        inventory_ids:(x.inventoryIds||[]).map(String)
+      }));
+      const reasons=[];
+      if(!g.invoiceNumber||!/^\d{4}\/\d{2}\/\d{2}$/.test(g.date||''))reasons.push('شماره یا تاریخ نامشخص');
+      if(g.requiresReview||!lines.length)reasons.push('نیازمند بررسی PDF');
+      if(lines.some(x=>!/^\d{16}$/.test(x.irc)||!Number.isSafeInteger(x.qty)||x.qty<=0||!Number.isSafeInteger(x.price)||x.price<=0))reasons.push('ردیف نامعتبر');
+      if(lines.some(x=>![1,2,3,4,5].includes(x.provider_id)))reasons.push('نوع تأمین‌کننده مبهم');
+      const verifiedReceivers=JSON.parse(localStorage.getItem(key+'.verifiedReceivers')||'{}');
+      const receiver=verifiedReceivers[String(g.date||'')+'|'+String(g.invoiceNumber||'')];
+      const sepNames=[...(customers.get(dateOf(g.date)+'|'+digits(g.invoiceNumber))||[])];
+      const pdfReceiver=text(g.receiverName||g.customerName||g.receiver||'');
+      const sepReceiver=sepNames.length===1?sepNames[0]:'';
+      if(sepNames.length>1&&!receiver?.confirmed)reasons.push('چند نام مشتری متفاوت برای همین شماره و تاریخ سپیدار');
+      const pdfUniversity=text(g.universityName||g.university||'');
+      const receiverName=receiver?.confirmed?receiver.receiver:(pdfReceiver||sepReceiver);
+      const universityName=receiver?.confirmed?receiver.university:pdfUniversity;
+      // Sepidar customer names are resolved by exact invoice number and date; hospital is searched on IMED after IRC.
+      // Missing names must still block header/final issue, never the IRC lookup.
+      return {priority_rank:i+1,no:String(g.invoiceNumber||''),date:g.date||'',lines,
+        receiver:receiverName||null,university:universityName||null,requiresReview:reasons.length>0,reasons};
+    });
+    requireThat(q.length===453,'تعداد فاکتورها با PDF تطبیق ندارد');
+    await input('queue',q);
+    console.table(q.map(x=>({priority:x.priority_rank,invoice:x.no,date:x.date,
+      lines:x.lines.length,status:x.reasons.join('؛ ')})));
+    log('۴۵۳ فاکتور به ترتیب PDF ذخیره شدند؛ موارد تأییدنشده ثبت نمی‌شوند.');
+    return q;
+  }
   const priorityManifestURL='https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_453_priority_manifest.json';
   async function mergePriorityManifest(q) {
     const response=await fetch(priorityManifestURL,{cache:'no-store'});
@@ -73,9 +139,9 @@
     const providerMap=new Map();
     for(const invoice of manifest.invoices)for(const line of invoice.lines||[]){
       if(line.provider_ids?.length===1){
-        const old=providerMap.get(line.irc);
-        requireThat(!old||old===line.provider_ids[0],'تعارض نوع تأمین‌کننده IRC: '+line.irc);
-        providerMap.set(line.irc,line.provider_ids[0]);
+        const key=line.irc;
+        const old=providerMap.get(key)||new Set();
+        old.add(line.provider_ids[0]);providerMap.set(key,old);
       }
     }
     for(const g of q){
@@ -84,8 +150,10 @@
       requireThat(!found.requires_review,'اطلاعات PDF این فاکتور نیازمند بررسی است: '+g.no);
       g.priority_rank=found.priority_rank;
       for(const line of g.lines){
-        const provider=providerMap.get(line.irc);
-        requireThat(provider,'نوع تأمین‌کننده IRC در PDF مشخص نیست: '+line.irc);
+        const matching=(found.lines||[]).find(x=>x.irc===line.irc);
+        const options=matching?.provider_ids||[];
+        requireThat(options.length===1,'نوع تأمین‌کننده این ردیف چندگزینه‌ای/نامشخص است: '+line.irc);
+        const provider=options[0];
         requireThat(line.provider_id==null||Number(line.provider_id)===provider,'نوع تأمین‌کننده با PDF مغایرت دارد: '+line.irc);
         line.provider_id=provider;
       }
@@ -98,7 +166,7 @@
     const q=validate(await mergePriorityManifest(JSON.parse(await json.text())),map);
     for(const g of q) {
       const prefix=g.date.slice(2,4)+'_'+g.no; const file=map.get(g.file)||Array.from(map.values()).find(f=>new RegExp('^'+prefix+'(?:[._-]|$)','i').test(f.name) && /\.(pdf|png|jpe?g)$/i.test(f.name));
-      if (!file) continue;
+      if (!file) { log('پیوست برای این فاکتور موجود نیست؛ ادامه بدون پیوست',g.no); continue; }
       const digest=await crypto.subtle.digest('SHA-256',await file.arrayBuffer());
       const hash=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
       if(g.sha256 && hash!==g.sha256){log('پیوست اختیاری با هش مورد انتظار تطبیق ندارد',g.no);continue;}
@@ -142,8 +210,10 @@
   async function combo(name,wanted){
     const id='ctl00_MainContent_'+name;
     const c=window.ASPx?.GetControlCollection?.().GetByName(id)||window[id];
-    const normalize=s=>text(s).replace(/^(بیمارستان|دانشگاه علوم پزشکی و خدمات بهداشتی درمانی|دانشگاه علوم پزشکی)\s*/,'').replace(/\s+/g,'');
-    const same=a=>normalize(a)===normalize(wanted);
+    const normalize=s=>text(s).replace(/[\u200c\u200f\u200e]/g,'').replace(/[()（）]/g,' ').replace(/^(بیمارستان|دانشگاه علوم پزشکی و خدمات بهداشتی درمانی|دانشگاه علوم پزشکی)\s*/,'').replace(/\s+/g,'');
+    const hospitalQuery=normalize(wanted).replace(/^(?:صبا\s*داروی\s*میلاد|داروخانه)\s*/,'').replace(/^بیمارستان\s*/,'').trim();
+    const target=name==='drp_Hospitals1'&&hospitalQuery?hospitalQuery:normalize(wanted);
+    const same=a=>normalize(a)===target|| (name==='drp_Hospitals1'&&target.length>=4&&new RegExp('(?:^|\\s)'+target.replace(/[.*+?^${}()|[\]\\]/g,'\\    const normalize=s=>text(s).replace(/^(بیمارستان|دانشگاه علوم پزشکی و خدمات بهداشتی درمانی|دانشگاه علوم پزشکی)\s*/,'').replace(/\s+/g,'');')+'(?:$|\\s)').test(normalize(a)));
     requireThat(c||el(name),'فهرست در دسترس نیست: '+name);
     if(c?.GetSelectedItem&&same(c.GetSelectedItem()?.text)&&c.GetValue())return true;
     if(typeof c?.GetItemCount==='function'){
@@ -161,7 +231,7 @@
       const hits=Array.from(native.options).filter(o=>same(o.text)&&o.value&&o.value!=='-1');
       if(hits.length===1){set(native,hits[0].value);await delay(700);return false;}
     }
-    c?.SetText?.(wanted);c?.ShowDropDown?.();
+    c?.SetText?.(target);c?.ShowDropDown?.();
     await delay(1200);
     const hits=[];
     if(typeof c?.GetItemCount==='function')for(let i=0;i<c.GetItemCount();i++){const o=c.GetItem(i);if(o&&same(o.text)&&o.value&&String(o.value)!=='-1')hits.push(i);}
@@ -224,8 +294,19 @@
     if(s.phase==='issued'&&!document.body.innerText.includes('با موفقیت صادر گردید'))throw Error('صدور باید در فهرست توزیع بررسی شود؛ ارسال دوباره متوقف است');
     const q=await input('queue');
     if(s.phase==='next'){
-      while(s.cursor<q.length&&(s.history[q[s.cursor].date.slice(0,4)+'|'+q[s.cursor].no]||receipts()[q[s.cursor].date+'|'+q[s.cursor].no]))s.cursor++;
-      if(s.cursor>=q.length){s.on=false;s.phase='done';save(s);localStorage.removeItem(key+'.owner');log('صف پایان یافت');return;}
+      while(s.cursor<q.length){
+        const candidate=q[s.cursor];
+        if(candidate.requiresReview){
+          s.on=false;s.phase='needs_invoice_review';s.error='فاکتور '+(candidate.no||'#'+candidate.priority_rank)+' نیازمند بررسی: '+candidate.reasons.join('؛ ');
+          save(s);return;
+        }
+        const duplicate=s.history[candidate.date.slice(0,4)+'|'+candidate.no]||receipts()[candidate.date+'|'+candidate.no];
+        if(!duplicate)break;
+        s.skipped ||= [];
+        s.skipped.push({invoice:candidate.no,date:candidate.date,reason:duplicate?'قبلاً ثبت شده یا در سوابق دیده شد':candidate.reasons.join('؛ ')});
+        s.cursor++;
+      }
+      if(s.cursor>=q.length){s.on=false;s.phase='review_complete';save(s);localStorage.removeItem(key+'.owner');log('بررسی صف پایان یافت؛ تعداد ثبت تأییدشده:',Object.keys(receipts()).length,'ردشده:',s.skipped?.length||0);return;}
       requireThat(!draft().length&&!text(el('txt_InvoiceNo')?.value),'فرم قبلی هنوز ردیف دارد');
       Object.assign(s,{phase:'search',line:0,alloc:[],last:0,recoveryCount:0,attachmentAttempted:false,attachment:null});save(s);
     }
@@ -238,7 +319,7 @@
       localStorage.setItem(key+'.receipts',JSON.stringify(ledger));log('صادر شد',ledger[g.date+'|'+g.no]);
       s.cursor++;s.phase='next';save(s);location.assign(form);return;
     }
-    requireThat(location.pathname===form,'صفحه ثبت توزیع باز نیست');
+    requireThat(location.pathname.toLowerCase()===form.toLowerCase(),'صفحه ثبت توزیع باز نیست');
     if (s.phase==='cleanup_pending') {
       if (draft().length) {
         requireThat(deleteAllRowsButton(),'حذف ردیف‌ها تأیید نشد؛ بررسی دستی لازم است');
@@ -251,7 +332,7 @@
     if(s.phase==='search'){
       if(line){
         // Provider ID is a per-line search dimension, distinct from receiver TypeID.
-        const provider = Array.from(document.querySelectorAll('select')).find(e =>
+        const provider = [el('drp_Manu'), ...Array.from(document.querySelectorAll('select'))].filter(Boolean).find(e =>
           /(?:provider|supplier|manu|تامین|تأمین)/i.test([e.id,e.name,e.getAttribute('aria-label'),e.closest('td')?.previousElementSibling?.textContent].join(' ')));
         requireThat(provider,'فهرست نوع تأمین‌کننده پیدا نشد؛ جست‌وجوی بدون نوع ممنوع');
         const choice=Array.from(provider.options).find(o=>String(o.value)===String(line.provider_id));
@@ -269,6 +350,8 @@
         if (!/موجودی کافی نیست:|کد انبار تأییدشده موجود نیست/.test(e.message)) throw e;
         s.skipped ||= [];
         s.skipped.push({invoice:g.no,date:g.date,irc:line.irc,reason:e.message});
+        // Mark the whole invoice as reviewed: never revisit its IRCs in this run.
+        s.history[g.date.slice(0,4)+'|'+g.no]=true;
         log('رد شدن فاکتور به علت موجودی ناکافی',g.no,line.irc);
         if (s.alloc.length || draft().length) {
           s.on=false;s.phase='needs_form_cleanup';
@@ -296,6 +379,7 @@
     requireThat(current.every(r=>{const x=s.alloc.find(a=>a.id===r.id);return quantity(r.qty.value)===x.qty&&quantity(r.price.value)===x.price;}),'مقادیر ذخیره موقت تغییر کرده');
     const radio=el('rbtnCenterTypeLevel1_1');
     if(!radio?.checked){requireThat(radio,'نوع توزیع پیدا نشد');radio.click();return;}
+    requireThat(g.receiver&&g.university,'IRC بررسی شد؛ برای تکمیل سند باید نام گیرنده و دانشگاه معتبر مشخص شود');
     if(!await combo('drp1_Unies',g.university))return;
     const kind=el('drpHospitalType'), hospital=Array.from(kind?.options||[]).find(o=>text(o.text)==='بیمارستان');
     requireThat(hospital,'نوع بیمارستان پیدا نشد');
@@ -327,9 +411,9 @@
     if(!session()?.on)return;
     // Fail closed: authorization must be attached to this exact invoice in the input manifest.
     // An unapproved invoice may be drafted but must never be issued automatically.
-    if (g.date.startsWith('1405/') || g.issue_authorized !== true) {
+    if (true) {
       s.on=false;s.phase='awaiting_issue_authorization';save(s);
-      log('ذخیره و پیوست انجام شده؛ صدور نهایی بدون مجوز اختصاصی فاکتور متوقف شد',g.no);
+      log('فرم برای بررسی دستی متوقف شد؛ هیچ صدور نهایی خودکاری انجام نمی‌شود',g.no);
       return;
     }
     const btn=el('Btn_Final');
@@ -347,39 +431,64 @@
         requireThat(localStorage.getItem(key+'.owner')===s.owner,'اجرا در تب دیگری است');
         await work(s);
       });
-    }catch(e){const latest=session();if(latest){latest.on=false;latest.error=e.message;save(latest);}console.warn('[IMED 158]',e.message);}
+    }catch(e){const latest=session();if(latest){latest.on=false;latest.error=e.message;save(latest);}console.warn('[IMED Priorities]',e.message);}
     finally{busy=false;}
   }
   async function start(){
     if(session()?.on)return;
     const old=session();
-    if(old&&old.phase!=='done'){
-      requireThat(old.phase!=='awaiting_issue_authorization','صدور این فاکتور مجوز اختصاصی ندارد؛ صف را از داده معتبر جدید راه‌اندازی کن');
-      requireThat(old.phase!=='issued'||/با موفقیت صادر گردید/.test(document.body.innerText),'ابتدا نتیجه صدور قبلی را بررسی کن');
+    if(old?.phase==='review_complete') {
+      log('صف بررسی شده، نه ثبت شده. فاکتورهای تأییدنشده نیازمند اطلاعات معتبر هستند.');
+      return stats(old);
+    }
+    if(old?.phase==='needs_invoice_review') {
+      const q=await prepareEmbeddedQueue();
+      const current=q[old.cursor];
+      if(current?.requiresReview){old.error='فاکتور '+(current.no||'#'+current.priority_rank)+' نیازمند بررسی: '+current.reasons.join('؛ ');save(old);return stats(old);}
+      old.phase='next';old.on=true;delete old.error;save(old);return tick();
+    }
+    if(old?.phase==='awaiting_issue_authorization') {
+      log('این سند منتظر بررسی و تأیید نهایی است؛ دوباره ارسال نمی‌شود.');
+      return;
+    }
+    if(old?.phase==='issued') {
+      log('نتیجه صدور قبلی باید از آیمد بررسی شود؛ ارسال مجدد ممنوع است.');
+      return;
+    }
+    if(old?.phase==='scan'||old?.phase==='next'||old?.phase==='search'||old?.phase==='allocate'||old?.phase==='added'||old?.phase==='fill'||old?.phase==='header'){
       old.on=true;delete old.error;save(old);return tick();
     }
-    requireThat(isList()&&el('GV_IRC')&&!Array.from(el('GV_IRC').querySelectorAll('a')).some(a=>digits(a.textContent)==='1'),'شروع از صفحه اول لیست توزیع');
-    const folder=document.createElement('input');folder.type='file';folder.webkitdirectory=true;
-    folder.onchange=async()=>{try{
-      let q;
-      const owner=crypto.randomUUID();
-      await navigator.locks.request(key,async()=>{
-        requireThat(!localStorage.getItem(key+'.owner'),'یک صف قبلی فعال است');
-        q=await configure(folder.files);
-        localStorage.setItem(key+'.owner',owner);save({owner,on:true,phase:'scan',cursor:0,page:1,history:{}});
-      });log('تعداد فاکتورهای ورودی',q.length);await tick();
-    }catch(e){console.warn(e.message);}};
-    folder.click();
+    const onForm=location.pathname.toLowerCase()===form.toLowerCase();
+    requireThat(isList()||onForm,'صفحه فعلی فرم ثبت یا فهرست توزیع نیست. آدرس فعلی: '+location.pathname+' | فرم مورد انتظار: '+form);
+    const q=await prepareEmbeddedQueue();
+    const owner=crypto.randomUUID();
+    localStorage.setItem(key+'.owner',owner);
+    save({owner,on:true,phase:isList()?'scan':'next',cursor:0,page:1,history:{},skipped:[],historyScanComplete:isList()});
+    log('صف',q.length,'فاکتور؛ '+(isList()?'جست‌وجوی سوابق شروع شد.':'فرم ثبت شناسایی شد؛ بررسی سوابق فهرست انجام نشده و صدور نهایی ممنوع است.'));
+    return tick();
   }
   function stop(){const s=session();if(s){s.on=false;save(s);}log('متوقف شد');}
-  window.IMEDPriorities={start,stop,status:session,receipts};
+  window.IMEDPriorities={start,stop,status:session,receipts,stats:()=>stats(session()),loadEmbeddedInvoices,previewPriorityQueue,prepareEmbeddedQueue,
+    setVerifiedReceiver(invoiceDate,invoiceNo,receiver,university){
+      requireThat(/^\d{4}\/\d{2}\/\d{2}$/.test(invoiceDate)&&/^\d+$/.test(String(invoiceNo)),'شماره یا تاریخ نامعتبر');
+      requireThat(receiver&&university,'نام گیرنده و دانشگاه ضروری است');
+      const map=JSON.parse(localStorage.getItem(key+'.verifiedReceivers')||'{}');
+      map[invoiceDate+'|'+invoiceNo]={receiver,university,confirmed:true};
+      localStorage.setItem(key+'.verifiedReceivers',JSON.stringify(map));
+    }
+  };
+  // Legacy alias retained for older browser-console commands.
   window.IMED158=window.IMEDPriorities;
   const controls=document.createElement('div');controls.dir='rtl';
-  controls.style.cssText='position:fixed;bottom:8px;left:8px;z-index:99999;display:flex;gap:5px';
-  for(const [label,fn] of [['▶ شروع خودکار',start],['■ توقف',stop]]){
-    const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=()=>Promise.resolve(fn()).catch(e=>console.warn(e.message));controls.append(b);
+  const status=document.createElement('div');status.style.cssText='background:#fff;color:#222;padding:8px;border:1px solid #888;max-width:420px;white-space:normal;font:13px sans-serif';status.textContent='IMED Priorities 3.1.17 آماده است';
+  controls.style.cssText='position:fixed;bottom:8px;left:8px;z-index:99999;display:flex;flex-direction:column;gap:5px;background:#fff;padding:6px;border:1px solid #777';
+  controls.append(status);
+  for(const [label,fn] of [['▶ شروع خودکار',start],['▤ نمایش ۴۵۳ فاکتور',previewPriorityQueue],['■ توقف',stop]]){
+    const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=async()=>{status.textContent='در حال اجرا: '+label;try{const result=await fn();const state=session();status.textContent=state?.error||('مرحله: '+(state?.phase||'آماده')+' | بررسی‌شده: '+(state?.cursor||0)+'/453 | ردشده: '+(state?.skipped?.length||0)+' | رسید ثبت تأییدشده: '+Object.keys(receipts()).length);}catch(e){status.textContent='خطا: '+e.message;console.warn('[IMED Priorities]',e);}};controls.append(b);
   }
-  document.body.append(controls);setTimeout(tick,700);
+  document.body.append(controls);
+  status.textContent='IMED Priorities v3.1.17 | '+(isList()?'فهرست توزیع':location.pathname.toLowerCase()===form.toLowerCase()?'فرم ثبت توزیع':'صفحه دیگر: '+location.pathname);
+  setTimeout(tick,700);
   window.Sys?.WebForms?.PageRequestManager?.getInstance()?.add_endRequest(()=>setTimeout(tick,500));
   setInterval(()=>{const s=session();if(s?.phase==='done'&&localStorage.getItem(key+'.owner')===s.owner)localStorage.removeItem(key+'.owner');if(s?.on&&['header','attached'].includes(s.phase))tick();},4000);
 })();
