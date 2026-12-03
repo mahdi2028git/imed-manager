@@ -43,4 +43,16 @@ assert.equal(x.summarize(officialAfterRefund,[{...rejectedAfterReflection,revers
 assert.equal(x.summarize([], [issued]).unmatchedPending,1);
 console.log('PASS: on issuance decrement, acceptance no double-count, rejection refunds, dedupe, official snapshot reconciliation');
 
-[executed on device: DESKTOP-952BNEM (1ab01b8b-aeba-4477-a242-c078e2400c8d)]
+const replay=[issued,{...issued}];
+assert.equal(x.summarize(originalStock,replay).appliedDecrease,50);
+assert.deepEqual(x.reconcileCandidates(originalStock,officialAfterIssuance,replay),[issued.id]);
+for(const status of ['draft','xml','unknown']){
+ const pending={...issued,status};
+ assert.equal(x.summarize(originalStock,[pending]).currentQty,1050);
+ assert.deepEqual(x.reconcileCandidates(originalStock,officialAfterIssuance,[pending]),[]);
+}
+
+for(const conflict of [[issued,rejected],[rejected,issued]]){
+ assert.equal(x.summarize(originalStock,conflict).currentQty,1050);
+ assert.deepEqual(x.reconcileCandidates(originalStock,officialAfterIssuance,conflict),[]);
+}
