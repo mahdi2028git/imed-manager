@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         IMED Priorities — ثبت خودکار بر اساس اولویت‌ها
 // @namespace    https://github.com/mahdi2028git/imed-manager
-// @version      3.1.8
+// @version      3.1.9
 // @updateURL    https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Priorities_v3.1.2.user.js
 // @downloadURL  https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Priorities_v3.1.2.user.js
 // @match        https://register.imed.ir/SaleDistribution/Dist/*
@@ -100,14 +100,15 @@
         inventory_ids:(x.inventoryIds||[]).map(String)
       }));
       const reasons=[];
-      if(!g.invoiceNumber||!/^\\d{4}\\/\\d{2}\\/\\d{2}$/.test(g.date||''))reasons.push('شماره یا تاریخ نامشخص');
+      if(!g.invoiceNumber||!/^\d{4}\/\d{2}\/\d{2}$/.test(g.date||''))reasons.push('شماره یا تاریخ نامشخص');
       if(g.requiresReview||!lines.length)reasons.push('نیازمند بررسی PDF');
-      if(lines.some(x=>!/^\\d{16}$/.test(x.irc)||!Number.isSafeInteger(x.qty)||x.qty<=0||!Number.isSafeInteger(x.price)||x.price<=0))reasons.push('ردیف نامعتبر');
+      if(lines.some(x=>!/^\d{16}$/.test(x.irc)||!Number.isSafeInteger(x.qty)||x.qty<=0||!Number.isSafeInteger(x.price)||x.price<=0))reasons.push('ردیف نامعتبر');
       if(lines.some(x=>![1,2,3,4,5].includes(x.provider_id)))reasons.push('نوع تأمین‌کننده مبهم');
-      // PDF contains no verified recipient/university; these must be supplied and verified.
-      reasons.push('گیرنده و دانشگاه تأیید نشده');
+      const verifiedReceivers=JSON.parse(localStorage.getItem(key+'.verifiedReceivers')||'{}');
+      const receiver=verifiedReceivers[String(g.date||'')+'|'+String(g.invoiceNumber||'')];
+      if(!receiver?.confirmed||!receiver.receiver||!receiver.university)reasons.push('گیرنده و دانشگاه تأیید نشده');
       return {priority_rank:i+1,no:String(g.invoiceNumber||''),date:g.date||'',lines,
-        receiver:null,university:null,requiresReview:reasons.length>0,reasons};
+        receiver:receiver?.confirmed?receiver.receiver:null,university:receiver?.confirmed?receiver.university:null,requiresReview:reasons.length>0,reasons};
     });
     requireThat(q.length===453,'تعداد فاکتورها با PDF تطبیق ندارد');
     await input('queue',q);
@@ -279,7 +280,14 @@
     if(s.phase==='issued'&&!document.body.innerText.includes('با موفقیت صادر گردید'))throw Error('صدور باید در فهرست توزیع بررسی شود؛ ارسال دوباره متوقف است');
     const q=await input('queue');
     if(s.phase==='next'){
-      while(s.cursor<q.length&&(s.history[q[s.cursor].date.slice(0,4)+'|'+q[s.cursor].no]||receipts()[q[s.cursor].date+'|'+q[s.cursor].no]))s.cursor++;
+      while(s.cursor<q.length){
+        const candidate=q[s.cursor];
+        const duplicate=s.history[candidate.date.slice(0,4)+'|'+candidate.no]||receipts()[candidate.date+'|'+candidate.no];
+        if(!candidate.requiresReview&&!duplicate)break;
+        s.skipped ||= [];
+        s.skipped.push({invoice:candidate.no,date:candidate.date,reason:duplicate?'قبلاً ثبت شده یا در سوابق دیده شد':candidate.reasons.join('؛ ')});
+        s.cursor++;
+      }
       if(s.cursor>=q.length){s.on=false;s.phase='done';save(s);localStorage.removeItem(key+'.owner');log('صف پایان یافت');return;}
       requireThat(!draft().length&&!text(el('txt_InvoiceNo')?.value),'فرم قبلی هنوز ردیف دارد');
       Object.assign(s,{phase:'search',line:0,alloc:[],last:0,recoveryCount:0,attachmentAttempted:false,attachment:null});save(s);
@@ -408,17 +416,37 @@
     finally{busy=false;}
   }
   async function start(){
-    const q=await prepareEmbeddedQueue();
-    // Never submit an invoice using guessed receiver or historical stock.
-    const ready=q.filter(x=>!x.requiresReview);
-    if(!ready.length){
-      log('صف از PDF بارگذاری شد؛ ثبت خودکار تا تأیید گیرنده و موجودی زنده غیرفعال است.');
-      return {total:q.length,ready:0,requiresReview:q.length};
+    if(session()?.on)return;
+    const old=session();
+    if(old?.phase==='awaiting_issue_authorization') {
+      log('این سند منتظر بررسی و تأیید نهایی است؛ دوباره ارسال نمی‌شود.');
+      return;
     }
-    requireThat(false,'ثبت خودکار تنها پس از تأیید گیرنده و موجودی زنده مجاز است');
+    if(old?.phase==='issued') {
+      log('نتیجه صدور قبلی باید از آیمد بررسی شود؛ ارسال مجدد ممنوع است.');
+      return;
+    }
+    if(old?.phase==='scan'||old?.phase==='next'||old?.phase==='search'||old?.phase==='allocate'||old?.phase==='added'||old?.phase==='fill'||old?.phase==='header'){
+      old.on=true;delete old.error;save(old);return tick();
+    }
+    requireThat(isList(),'برای شروع، صفحه اول فهرست توزیع آیمد را باز کن.');
+    const q=await prepareEmbeddedQueue();
+    const owner=crypto.randomUUID();
+    localStorage.setItem(key+'.owner',owner);
+    save({owner,on:true,phase:'scan',cursor:0,page:1,history:{},skipped:[]});
+    log('صف',q.length,'فاکتور؛ جست‌وجوی سوابق شروع شد. فاکتورهای ناقص رد می‌شوند.');
+    return tick();
   }
   function stop(){const s=session();if(s){s.on=false;save(s);}log('متوقف شد');}
-  window.IMEDPriorities={start,stop,status:session,receipts,loadEmbeddedInvoices,previewPriorityQueue,prepareEmbeddedQueue};
+  window.IMEDPriorities={start,stop,status:session,receipts,loadEmbeddedInvoices,previewPriorityQueue,prepareEmbeddedQueue,
+    setVerifiedReceiver(invoiceDate,invoiceNo,receiver,university){
+      requireThat(/^\d{4}\/\d{2}\/\d{2}$/.test(invoiceDate)&&/^\d+$/.test(String(invoiceNo)),'شماره یا تاریخ نامعتبر');
+      requireThat(receiver&&university,'نام گیرنده و دانشگاه ضروری است');
+      const map=JSON.parse(localStorage.getItem(key+'.verifiedReceivers')||'{}');
+      map[invoiceDate+'|'+invoiceNo]={receiver,university,confirmed:true};
+      localStorage.setItem(key+'.verifiedReceivers',JSON.stringify(map));
+    }
+  };
   // Legacy alias retained for older browser-console commands.
   window.IMED158=window.IMEDPriorities;
   const controls=document.createElement('div');controls.dir='rtl';
