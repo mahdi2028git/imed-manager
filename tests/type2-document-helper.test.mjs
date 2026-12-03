@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const src = readFileSync(new URL('../tampermonkey/IMED_Type2_Sepidar.user.js', import.meta.url), 'utf8');
-assert.match(src, /\/\/ @version 2\.44/);
+assert.match(src, /^\/\/ @version \d+\.\d+$/m);
 const start = src.indexOf('  const isType2Hospital = customer => {');
 const end = src.indexOf('  let helperIndex=null;',start);
 assert.ok(start>0 && end>start);
@@ -45,3 +45,70 @@ assert.match(src,/helperCopyText=entry=>/);
 assert.match(src,/fileInput\.addEventListener\('change'/);
 assert.match(src,/\!isType2Hospital\(g\.customer\)/);
 console.log('Type2 document helper tests passed');
+
+// Exercise the installed entry point with an inert mock of the original portal.
+const fakeStorage = () => {
+  const values=new Map();
+  return {getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value)};
+};
+const runFixture = (initial='1',withControl=true,disabledType=null) => {
+  const localStorage=fakeStorage(),sessionStorage=fakeStorage(),form={},clicks=[],changes=[];
+  const irc={value:'',form,dispatchEvent(){}};
+  const type={value:initial,form,name:'ctl00$MainContent$drpType',tagName:'SELECT',isConnected:true,
+    matches:()=>false,dispatchEvent(event){changes.push([event.type,this.value]);},
+    options:['1','2','3','4','5'].map(value=>({value,disabled:value===disabledType}))};
+  const search={form,disabled:false,click:()=>clicks.push([irc.value,type.value])};
+  const elements={aspnetForm:form,ctl00_MainContent_txt_IRC:irc,ctl00_MainContent_btn_search:search};
+  if(withControl)elements.ctl00_MainContent_drpType=type;
+  const document={readyState:'loading',addEventListener(){},getElementById:id=>elements[id]??null,getElementsByName:()=>[]};
+  const window={};window.top=window;
+  const location={origin:'https://register.imed.ir',pathname:'/SaleDistribution/Dist/Dist_QuotaDistribution.aspx'};
+  const console={info(){},warn(){},log(){},table(){}};
+  class Event { constructor(type) {this.type=type;} }
+  const fakeInvoice={date:'1397/01/02',no:'999999',customer:'بیمارستان آزمایشی',rows:[{irc:'1111222233334444',ids:['1000001','1000002','1000003'],quantity:20,price:100,product:'آزمایشی'}]};
+  const fixtureScript=src.replace('const EMBEDDED = [','const EMBEDDED = ['+JSON.stringify(fakeInvoice)+',')
+    .replace('const POSITIVE_IRCS = new Set([','const POSITIVE_IRCS = new Set(["1111222233334444",');
+  const boot=new Function('window','document','location','localStorage','sessionStorage','Event','console',fixtureScript);
+  boot(window,document,location,localStorage,sessionStorage,Event,console);
+  return {imed:window.IMED,clicks,changes,type,sessionStorage,localStorage};
+};
+const fixtureIRC='1111222233334444';
+const importFile={v:1,pairs:[[fixtureIRC,'1000001','1'],[fixtureIRC,'1000002','2'],[fixtureIRC,'1000003','5']]};
+const portalFixture=runFixture();
+assert.equal(portalFixture.imed.importSupplierTypes(importFile).pairs,3);
+portalFixture.imed.load('97_999999');
+assert.deepEqual(portalFixture.clicks,[[fixtureIRC,'1']]);
+assert.deepEqual(portalFixture.changes,[],'Importer must preserve native default without events');
+portalFixture.imed.resume();
+assert.deepEqual(portalFixture.clicks,[[fixtureIRC,'1'],[fixtureIRC,'2']]);
+portalFixture.imed.resume();
+assert.deepEqual(portalFixture.clicks,[[fixtureIRC,'1'],[fixtureIRC,'2'],[fixtureIRC,'5']]);
+assert.match(portalFixture.imed.resume(),/No available stock/);
+assert.equal(portalFixture.clicks.length,3,'Each known supplier type is searched once');
+assert.equal(JSON.parse(portalFixture.sessionStorage.getItem('IMED.draft.sepidar.v37')).skipped.length,1);
+const reset=runFixture('5');
+reset.imed.importSupplierTypes(importFile);
+reset.imed.load('97_999999');
+assert.deepEqual(reset.clicks,[[fixtureIRC,'1']]);
+assert.deepEqual(reset.changes,[['input','1'],['change','1']],'Reset a previous non-default');
+const missing=runFixture('1',false);
+missing.imed.importSupplierTypes(importFile);
+assert.throws(()=>missing.imed.load('97_999999'),/supplier-type selector/);
+assert.deepEqual(missing.clicks,[]);
+const disabled=runFixture('1',true,'2');
+disabled.imed.importSupplierTypes({v:1,pairs:[[fixtureIRC,'1000002','2']]});
+assert.throws(()=>disabled.imed.load('97_999999'),/option unavailable/);
+assert.deepEqual(disabled.clicks,[]);
+const unknown=runFixture();
+assert.throws(()=>unknown.imed.load('97_999999'),/Import the supplier-type JSON/);
+unknown.imed.importSupplierTypes({v:1,pairs:[['1111111111111111','1111111','5']]});
+assert.equal(unknown.imed.load('97_999999'),null);
+assert.deepEqual(unknown.clicks,[]);
+const conflicting=runFixture();
+const imported=conflicting.imed.importSupplierTypes([{rows:[{irc:fixtureIRC,ids:['1000001','1000002'],inventorySupplierTypes:[
+  {inventoryId:'1000001',supplierTypeId:'2'},{inventoryId:'1000001',supplierTypeId:'5'},
+  {inventoryId:'1000002',supplierTypeId:'1'},{inventoryId:'1000003',supplierTypeId:'1'}
+]}]}]);
+assert.equal(imported.pairs,1);assert.equal(imported.conflicts,1);
+conflicting.imed.load('97_999999');assert.deepEqual(conflicting.clicks,[[fixtureIRC,'1']]);
+console.log('Supplier-type filter and lookup tests passed');
