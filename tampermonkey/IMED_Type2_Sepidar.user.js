@@ -1,9 +1,8 @@
 // ==UserScript==
 // @name IMED Type 2 Sepidar
 // @namespace https://github.com/mahdi2028git/imed-manager
-// @version 2.71
-// @description Type-2 document lookup helper, chronological fiscal invoices, safe copy/import; temporary save only
-// @description Chronological fiscal-period invoice queue (97 to 405), reviewed IMED draft only, no final issue
+// @version 2.72
+// @description Chronological Sepidar invoice queue, strict IRC/InventoryID supplier-type checks; draft only, no final issue
 // @updateURL https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Type2_Sepidar.user.js
 // @downloadURL https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Type2_Sepidar.user.js
 // @match https://register.imed.ir/SaleDistribution/Dist/Dist_QuotaDistribution.aspx*
@@ -75,7 +74,8 @@
       irc=norm(irc);id=norm(id);type=providerCode(type);
       if(!ircOK(irc)||!/^\d{1,14}$/.test(id)||!type)return;
       const key=providerPairKey(irc,id);
-      if(types[key]&&types[key]!==type)conflicts.add(key);
+      if(conflicts.has(key))return; // Once conflicting, never silently restore this pair.
+      if(types[key]&&types[key]!==type){conflicts.add(key);delete types[key];}
       else types[key]=type;
     };
     if(input?.v===1&&Array.isArray(input.pairs)){
@@ -1073,6 +1073,6 @@
     else { batchAudit(); console.info('IMED: preflight only; date and duplicate checks disabled; no automatic submission.'); }
   };
   if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',()=>{mobileControls();boot()},{once:true}); else {mobileControls();boot();}
-  return 'IMED v2.71 installed (embedded reference data, compact mobile panel)';
+  return 'IMED v2.72 installed (embedded reference data, compact mobile panel)';
 })()
 ;
