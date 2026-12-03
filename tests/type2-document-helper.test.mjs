@@ -122,7 +122,7 @@ console.log('Supplier-type filter and lookup tests passed');
 const pdfFixture=runFixture();
 const orderKey='IMED.pdf.exact-order.v269';
 assert.ok(pdfFixture.imed.priorityQueue().length>2);
-pdfFixture.localStorage.setItem(orderKey,JSON.stringify(['97_254','97_158','97_217','97_999999']));
+pdfFixture.localStorage.setItem(orderKey,JSON.stringify(['97_254','97_158','97_217','97_999998']));
 assert.deepEqual(pdfFixture.imed.priorityQueue().map(item=>item.key),['97_254','97_217'],
   'Only ranked, unregistered entries present in the current ledger are eligible');
 const pendingState={temporalPolicyVersion:2,lines:[{no:'999999',date:'1397/01/02'}],index:0,
