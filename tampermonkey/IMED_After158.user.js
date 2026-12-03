@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         IMED — ثبت خودکار بعد از ۱۵۸
 // @namespace    https://github.com/mahdi2028git/imed-manager
-// @version      3.0.3
+// @version      3.0.4
 // @updateURL    https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_After158.user.js
 // @downloadURL  https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_After158.user.js
 // @match        https://register.imed.ir/SaleDistribution/Dist/*
@@ -47,7 +47,7 @@
         (g.date>'1397/05/06'||(g.date==='1397/05/06'&&Number(g.no)>158)),'شماره یا تاریخ خارج از صف');
       const id=g.date+'|'+g.no;
       requireThat(!keys.has(id)&&g.receiver&&g.university,'فاکتور تکراری یا گیرنده ناقص'); keys.add(id);
-      requireThat(g.file===g.date.slice(2,4)+'_'+g.no+'.pdf'&&files.has(g.file),'پیوست موجود نیست: '+g.file);
+      requireThat(g.file===g.date.slice(2,4)+'_'+g.no+'.pdf' ,'نام فایل پیوست نامعتبر است: '+g.file);
       requireThat(g.lines?.length&&new Set(g.lines.map(x=>x.irc)).size===g.lines.length,'ردیف تکراری');
       for(const x of g.lines) requireThat(/^\d{16}$/.test(x.irc)&&[x.qty,x.price].every(n=>Number.isSafeInteger(n)&&n>0),'ردیف نامعتبر');
     }
@@ -69,6 +69,7 @@
     const q=validate(JSON.parse(await json.text()),map);
     for(const g of q) {
       const file=map.get(g.file);
+      if (!file) continue;
       const digest=await crypto.subtle.digest('SHA-256',await file.arrayBuffer());
       const hash=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
       requireThat(hash===g.sha256,'محتوای پیوست عوض شده: '+g.file);
@@ -102,14 +103,33 @@
   }
   const set = (field,value) => {requireThat(field&&!field.disabled,'فیلد در دسترس نیست');field.value=String(value);field.dispatchEvent(new Event('input',{bubbles:true}));field.dispatchEvent(new Event('change',{bubbles:true}));};
   async function combo(name,wanted){
-    const c=window.ASPx?.GetControlCollection?.().GetByName('ctl00_MainContent_'+name)||window['ctl00_MainContent_'+name];
-    requireThat(c?.GetSelectedItem,'فهرست در دسترس نیست: '+name);
-    const same = a => text(a).replace(/^بیمارستان\s+/,'')===text(wanted).replace(/^بیمارستان\s+/,'');
-    if(same(c.GetSelectedItem()?.text)&&c.GetValue())return true;
-    c.SetText(wanted);c.ShowDropDown(); await delay(1200);
-    const hits=[];for(let i=0;i<c.GetItemCount();i++){const o=c.GetItem(i);if(o&&same(o.text)&&o.value&&String(o.value)!=='-1')hits.push(i);}
+    const id='ctl00_MainContent_'+name;
+    const c=window.ASPx?.GetControlCollection?.().GetByName(id)||window[id];
+    const normalize=s=>text(s).replace(/^(بیمارستان|دانشگاه علوم پزشکی و خدمات بهداشتی درمانی|دانشگاه علوم پزشکی)\\s*/,'').replace(/\\s+/g,'');
+    const same=a=>normalize(a)===normalize(wanted);
+    requireThat(c,'فهرست در دسترس نیست: '+name);
+    if(c.GetSelectedItem&&same(c.GetSelectedItem()?.text)&&c.GetValue())return true;
+    if(typeof c.GetItemCount==='function'){
+      const hits=[];
+      for(let i=0;i<c.GetItemCount();i++){const o=c.GetItem(i);if(o&&same(o.text)&&o.value&&String(o.value)!=='-1')hits.push(i);}
+      if(hits.length===1){
+        c.SetSelectedIndex(hits[0]);
+        c.RaiseSelectedIndexChanged?.();
+        await delay(700);
+        return false;
+      }
+    }
+    const native=el(name);
+    if(native?.tagName==='SELECT'){
+      const hits=Array.from(native.options).filter(o=>same(o.text)&&o.value&&o.value!=='-1');
+      if(hits.length===1){set(native,hits[0].value);await delay(700);return false;}
+    }
+    c.SetText?.(wanted);c.ShowDropDown?.();
+    await delay(1200);
+    const hits=[];
+    if(typeof c.GetItemCount==='function')for(let i=0;i<c.GetItemCount();i++){const o=c.GetItem(i);if(o&&same(o.text)&&o.value&&String(o.value)!=='-1')hits.push(i);}
     requireThat(hits.length===1,'گزینه یکتا پیدا نشد: '+wanted);
-    c.SetSelectedIndex(hits[0]);c.RaiseSelectedIndexChanged();return false;
+    c.SetSelectedIndex(hits[0]);c.RaiseSelectedIndexChanged?.();return false;
   }
   const detailValue=(doc,label)=>{
     const node=Array.from(doc.querySelectorAll('td,span,label')).find(e=>text(e.textContent).replace(/[ :]/g,'')===label);
@@ -208,22 +228,27 @@
     if(!await combo('drp_Hospitals1',g.receiver))return;
     set(el('txt_InvoiceNo'),g.no);set(el('Date_InvoiceDate'),g.date);
     requireThat(dateOf(el('Date_InvoiceDate').value)===g.date&&el('txt_InvoiceNo').value===g.no,'شماره یا تاریخ تغییر کرده');
-    const table=el('Dist_FileManagerControl_Qouta_GV_Files');
-    const attachments=rows(table).filter(r=>r.querySelector('a'));
-    const attached=attachments.find(r=>cells(r).includes(g.file)&&cells(r).includes('فاکتور فروش'));
-    if(!attached){
-      requireThat(s.phase!=='attached'&&!attachments.length,'پیوست قبلی یا نتیجه نامشخص');
-      const docType=el('drp_Doc'), opt=Array.from(docType.options).find(o=>text(o.text)==='فاکتور فروش');
-      requireThat(opt,'نوع پیوست در دسترس نیست');if(docType.value!==opt.value){set(docType,opt.value);return;}
-      const file=await input(g.file);requireThat(file instanceof File,'فایل پیوست در دسترس نیست');
-      const upload=document.querySelector('input[type=file][id*="Quota_Uploader"],input[type=file][id*="Qouta_Uploader"]');
-      requireThat(upload,'کنترل بارگذاری در دسترس نیست');const dt=new DataTransfer();dt.items.add(file);upload.files=dt.files;
-      upload.dispatchEvent(new Event('change',{bubbles:true}));await delay(1200);
-      if(!session()?.on)return;
-      return action(s,'attached',el('BtnAttach3'));
+    // Attachments are optional. Missing files or unavailable upload controls never block the invoice.
+    const file=await input(g.file);
+    if(file instanceof File && s.phase!=='attached' && !s.attachment){
+      try {
+        const docType=el('drp_Doc');
+        const opt=Array.from(docType?.options||[]).find(o=>text(o.text)==='فاکتور فروش');
+        const upload=document.querySelector('input[type=file][id*="Quota_Uploader"],input[type=file][id*="Qouta_Uploader"]');
+        const btn=el('BtnAttach3');
+        if(opt&&upload&&btn){
+          if(docType.value!==opt.value){set(docType,opt.value);return;}
+          const dt=new DataTransfer();dt.items.add(file);upload.files=dt.files;
+          upload.dispatchEvent(new Event('change',{bubbles:true}));
+          await delay(1200);
+          if(!session()?.on)return;
+          return action(s,'attached',btn);
+        }
+      }catch(e){log('پیوست اختیاری انجام نشد',g.no);}
     }
-    requireThat(attachments.length===1,'پیوست اضافی در فرم');s.attachment=cells(attached)[1];
-    requireThat(/^\d+$/.test(s.attachment),'شماره پیوست پیدا نشد');
+    const attachments=rows(el('Dist_FileManagerControl_Qouta_GV_Files')).filter(r=>r.querySelector('a'));
+    const attached=attachments.find(r=>cells(r).includes(g.file));
+    s.attachment=attached?cells(attached)[1]:null;
     if(!session()?.on)return;
     // Fail closed: authorization must be attached to this exact invoice in the input manifest.
     // An unapproved invoice may be drafted but must never be issued automatically.
