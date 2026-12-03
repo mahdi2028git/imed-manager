@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         IMED Priorities — ثبت خودکار بر اساس اولویت‌ها
 // @namespace    https://github.com/mahdi2028git/imed-manager
-// @version      3.1.3
+// @version      3.1.4
 // @updateURL    https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Priorities_v3.1.2.user.js
 // @downloadURL  https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Priorities_v3.1.2.user.js
 // @match        https://register.imed.ir/SaleDistribution/Dist/*
@@ -101,7 +101,7 @@
     const q=validate(await mergePriorityManifest(JSON.parse(await json.text())),map);
     for(const g of q) {
       const prefix=g.date.slice(2,4)+'_'+g.no; const file=map.get(g.file)||Array.from(map.values()).find(f=>new RegExp('^'+prefix+'(?:[._-]|$)','i').test(f.name) && /\.(pdf|png|jpe?g)$/i.test(f.name));
-      if (!file) continue;
+      if (!file) { log('پیوست برای این فاکتور موجود نیست؛ ادامه بدون پیوست',g.no); continue; }
       const digest=await crypto.subtle.digest('SHA-256',await file.arrayBuffer());
       const hash=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
       if(g.sha256 && hash!==g.sha256){log('پیوست اختیاری با هش مورد انتظار تطبیق ندارد',g.no);continue;}
