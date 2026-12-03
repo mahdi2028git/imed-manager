@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         IMED Priorities — ثبت خودکار بر اساس اولویت‌ها
 // @namespace    https://github.com/mahdi2028git/imed-manager
-// @version      3.1.10
+// @version      3.1.11
 // @updateURL    https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Priorities_v3.1.2.user.js
 // @downloadURL  https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Priorities_v3.1.2.user.js
 // @match        https://register.imed.ir/SaleDistribution/Dist/*
@@ -301,7 +301,7 @@
       localStorage.setItem(key+'.receipts',JSON.stringify(ledger));log('صادر شد',ledger[g.date+'|'+g.no]);
       s.cursor++;s.phase='next';save(s);location.assign(form);return;
     }
-    requireThat(location.pathname===form,'صفحه ثبت توزیع باز نیست');
+    requireThat(location.pathname.toLowerCase()===form.toLowerCase(),'صفحه ثبت توزیع باز نیست');
     if (s.phase==='cleanup_pending') {
       if (draft().length) {
         requireThat(deleteAllRowsButton(),'حذف ردیف‌ها تأیید نشد؛ بررسی دستی لازم است');
@@ -429,12 +429,13 @@
     if(old?.phase==='scan'||old?.phase==='next'||old?.phase==='search'||old?.phase==='allocate'||old?.phase==='added'||old?.phase==='fill'||old?.phase==='header'){
       old.on=true;delete old.error;save(old);return tick();
     }
-    requireThat(isList(),'صفحه فهرست توزیع شناسایی نشد؛ فیلد GV_IRC یا BtnExcel در این صفحه نیست.');
+    const onForm=location.pathname.toLowerCase()===form.toLowerCase();
+    requireThat(isList()||onForm,'صفحه فعلی نه فهرست توزیع است و نه فرم ثبت سند؛ نشانی صفحه را بررسی کن.');
     const q=await prepareEmbeddedQueue();
     const owner=crypto.randomUUID();
     localStorage.setItem(key+'.owner',owner);
-    save({owner,on:true,phase:'scan',cursor:0,page:1,history:{},skipped:[]});
-    log('صف',q.length,'فاکتور؛ جست‌وجوی سوابق شروع شد. فاکتورهای ناقص رد می‌شوند.');
+    save({owner,on:true,phase:isList()?'scan':'next',cursor:0,page:1,history:{},skipped:[],historyScanComplete:isList()});
+    log('صف',q.length,'فاکتور؛ '+(isList()?'جست‌وجوی سوابق شروع شد.':'فرم ثبت شناسایی شد؛ بررسی سوابق فهرست انجام نشده و صدور نهایی ممنوع است.'));
     return tick();
   }
   function stop(){const s=session();if(s){s.on=false;save(s);}log('متوقف شد');}
@@ -450,7 +451,7 @@
   // Legacy alias retained for older browser-console commands.
   window.IMED158=window.IMEDPriorities;
   const controls=document.createElement('div');controls.dir='rtl';
-  const status=document.createElement('div');status.style.cssText='background:#fff;color:#222;padding:8px;border:1px solid #888;max-width:420px;white-space:normal;font:13px sans-serif';status.textContent='IMED Priorities 3.1.10 آماده است';
+  const status=document.createElement('div');status.style.cssText='background:#fff;color:#222;padding:8px;border:1px solid #888;max-width:420px;white-space:normal;font:13px sans-serif';status.textContent='IMED Priorities 3.1.11 آماده است';
   controls.style.cssText='position:fixed;bottom:8px;left:8px;z-index:99999;display:flex;flex-direction:column;gap:5px;background:#fff;padding:6px;border:1px solid #777';
   controls.append(status);
   for(const [label,fn] of [['▶ شروع خودکار',start],['▤ نمایش ۴۵۳ فاکتور',previewPriorityQueue],['■ توقف',stop]]){
