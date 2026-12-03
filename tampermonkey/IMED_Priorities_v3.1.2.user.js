@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         IMED Priorities — ثبت خودکار بر اساس اولویت‌ها
 // @namespace    https://github.com/mahdi2028git/imed-manager
-// @version      3.1.2
+// @version      3.1.3
 // @updateURL    https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Priorities_v3.1.2.user.js
 // @downloadURL  https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Priorities_v3.1.2.user.js
 // @match        https://register.imed.ir/SaleDistribution/Dist/*
@@ -63,6 +63,7 @@
     }
     requireThat(q.every(g=>Number.isInteger(g.priority_rank)&&g.priority_rank>=1),'رتبه اولویت PDF برای تمام فاکتورها لازم است'); return q.sort((a,b)=>a.priority_rank-b.priority_rank||a.date.localeCompare(b.date)||Number(a.no)-Number(b.no));
   }
+  // Public manifest supplies ordering only; full invoice/receiver data must remain local.
   const priorityManifestURL='https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_453_priority_manifest.json';
   async function mergePriorityManifest(q) {
     const response=await fetch(priorityManifestURL,{cache:'no-store'});
@@ -73,9 +74,9 @@
     const providerMap=new Map();
     for(const invoice of manifest.invoices)for(const line of invoice.lines||[]){
       if(line.provider_ids?.length===1){
-        const old=providerMap.get(line.irc);
-        requireThat(!old||old===line.provider_ids[0],'تعارض نوع تأمین‌کننده IRC: '+line.irc);
-        providerMap.set(line.irc,line.provider_ids[0]);
+        const key=line.irc;
+        const old=providerMap.get(key)||new Set();
+        old.add(line.provider_ids[0]);providerMap.set(key,old);
       }
     }
     for(const g of q){
@@ -84,8 +85,10 @@
       requireThat(!found.requires_review,'اطلاعات PDF این فاکتور نیازمند بررسی است: '+g.no);
       g.priority_rank=found.priority_rank;
       for(const line of g.lines){
-        const provider=providerMap.get(line.irc);
-        requireThat(provider,'نوع تأمین‌کننده IRC در PDF مشخص نیست: '+line.irc);
+        const matching=(found.lines||[]).find(x=>x.irc===line.irc);
+        const options=matching?.provider_ids||[];
+        requireThat(options.length===1,'نوع تأمین‌کننده این ردیف چندگزینه‌ای/نامشخص است: '+line.irc);
+        const provider=options[0];
         requireThat(line.provider_id==null||Number(line.provider_id)===provider,'نوع تأمین‌کننده با PDF مغایرت دارد: '+line.irc);
         line.provider_id=provider;
       }
@@ -327,9 +330,9 @@
     if(!session()?.on)return;
     // Fail closed: authorization must be attached to this exact invoice in the input manifest.
     // An unapproved invoice may be drafted but must never be issued automatically.
-    if (g.date.startsWith('1405/') || g.issue_authorized !== true) {
+    if (true) {
       s.on=false;s.phase='awaiting_issue_authorization';save(s);
-      log('ذخیره و پیوست انجام شده؛ صدور نهایی بدون مجوز اختصاصی فاکتور متوقف شد',g.no);
+      log('فرم برای بررسی دستی متوقف شد؛ هیچ صدور نهایی خودکاری انجام نمی‌شود',g.no);
       return;
     }
     const btn=el('Btn_Final');
