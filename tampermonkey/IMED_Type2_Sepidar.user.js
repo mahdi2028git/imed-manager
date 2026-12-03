@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name IMED Type 2 Sepidar
 // @namespace https://github.com/mahdi2028git/imed-manager
-// @version 2.70
+// @version 2.71
 // @description Type-2 document lookup helper, chronological fiscal invoices, safe copy/import; temporary save only
 // @description Chronological fiscal-period invoice queue (97 to 405), reviewed IMED draft only, no final issue
 // @updateURL https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Type2_Sepidar.user.js
@@ -300,6 +300,8 @@
   };
   const load = (wanted=null) => {
     check(); if(draft().length || found().some(r=>r.box.checked))fail('Review existing draft first.');
+    const pdf=pdfOrder();
+    if(pendingOutsidePdf(pdf))fail(pdfScopeError());
     // Numeric indexes remain backwards compatible; string lookup requires period_no.
     const matches=typeof wanted==='number'?[EMBEDDED[wanted]]:
       typeof wanted==='string'?EMBEDDED.filter(x=>invoiceKeyOf(x)===norm(wanted)):
@@ -309,6 +311,7 @@
       fail('Use period_invoice, e.g. 97_382 or 403-2_74 (a bare invoice number is ambiguous).');
     if(matches.length!==1||!matches[0])return list();
     const g=matches[0]; if(!g.rows.length)fail('Source invoice lines missing.');
+    if(batchRead()?.running&&pdf.length&&!pdf.includes(invoiceKeyOf(g)))fail('فاکتور انتخاب‌شده خارج از فهرست PDF است؛ هیچ تغییری انجام نشد.');
     if(sourceDate(g.date).startsWith('1405/'))fail('1405: exact invoice/inventory reconciliation pending; draft blocked.');
     if(!isType2Hospital(g.customer))fail('TypeID=2 only: hospital recipient could not be established.');
     const types=providerData()?.types;
@@ -327,7 +330,7 @@
     if(unavailable.length){console.warn('Supplier type needs review; invoice skipped without submission:',g.no,unavailable);return null;}
     if(!lines.length){console.warn("No eligible lines; no registration.");return null;}
     if(state?.lines?.length)sessionStorage.setItem(KEY+'.backup.'+Date.now(),JSON.stringify(state));
-    state={lines,index:0,startDate:START_DATE,temporalPolicyVersion:2};save();return resume();
+    state={lines,index:0,startDate:START_DATE,temporalPolicyVersion:2,sourceRowsOmitted:g.rows.length-lines.length};save();return resume();
   };
   const loadText=()=>fail('Data is embedded; use IMED.list() and IMED.load(index).');
   const guard = () => {
@@ -535,8 +538,10 @@
     console.info('IMED: Receiver selected; verify actual hospital identity and final issue manually.');return 'Receiver ready; no final submitted';
   };
 
+  const INCOMPLETE_BATCH='پیش‌نویس ناقص است؛ برای بررسی حفظ شد و ذخیره موقت انجام نشد.';
   const resume = () => {
     check(); if(!state?.lines?.length)fail('Load invoice first.');
+    if(pendingOutsidePdf(pdfOrder()))fail(pdfScopeError());
     if(state.tempSave){console.info("IMED: Checking saved draft and receiver",state.tempSave);return receiverStep();}
     state.completed ??= []; state.skipped ??= [];
     const rows=draft();
@@ -555,6 +560,7 @@
       const first=state.lines[0], form=document.getElementById('aspnetForm');
       const invoice=$('txt_InvoiceNo'),date=$('Date_InvoiceDate');
       if(!known.length)return 'No available stock.';
+      if(batchRead()?.running&&(state.sourceRowsOmitted!==0||state.skipped?.length))return INCOMPLETE_BATCH;
       if(state.providerReview?.length)fail('Unresolved supplier-type allocation remains. Review this draft; not saved.');
       if(rows.length!==known.length)fail('Draft row count mismatch.');
       for(const x of known){const r=rows.find(r=>r.id===x.id&&r.irc===x.irc);if(!r||r.remaining<x.quantity||r.qty.disabled||r.price.disabled||r.qty.readOnly||r.price.readOnly)fail('Draft mismatch '+x.id);}
@@ -661,6 +667,7 @@
   const PDF_ORDER_KEY='IMED.pdf.exact-order.v269';
   const pdfOrder=()=>{try{const x=JSON.parse(localStorage.getItem(PDF_ORDER_KEY)||'[]');return Array.isArray(x)?x:[]}catch{return []}};
   const importPdfOrder=(raw)=>{
+    if(batchRead()?.running)fail('ابتدا اجرای گروهی را متوقف کنید؛ سپس ترتیب PDF را عوض کنید.');
     const x=typeof raw==='string'?JSON.parse(raw):raw;
     const keys=x?.invoiceKeys;
     if(!Array.isArray(keys)||keys.length<1||keys.length>2000||new Set(keys).size!==keys.length||
@@ -669,6 +676,14 @@
     localStorage.setItem(PDF_ORDER_KEY,JSON.stringify(keys));
     return {imported:keys.length,first:keys[0]};
   };
+  // Derive identity from saved invoice lines, never a stale batch cursor.
+  const pendingInvoiceKey = () => {
+    if(!state?.lines?.length)return '';
+    const keys=new Set(state.lines.map(invoiceKeyOf));
+    return keys.size===1?[...keys][0]:'';
+  };
+  const pendingOutsidePdf = order => Boolean(state?.lines?.length&&order.length&&!order.includes(pendingInvoiceKey()));
+  const pdfScopeError = () => 'فاکتور قبلی '+(pendingInvoiceKey()||'با شناسه نامشخص')+' خارج از فهرست PDF است؛ اطلاعات قبلی حفظ شد و ادامه متوقف شد.';
   const priorityQueue=()=>{
     let entries=[];
     try{entries=JSON.parse(localStorage.getItem(PRIORITY_KEY)||'[]')}catch(e){console.warn('Invalid priority JSON',e)}
@@ -676,9 +691,8 @@
     const builtIn=new Map(BUILTIN_PDF_PRIORITY.map(([no,date,qty])=>[no+'|'+date,qty]));
     const priorities=new Map(entries.filter(x=>x&&typeof x.key==='string'&&Number.isSafeInteger(Number(x.proposedQuantity))&&Number(x.proposedQuantity)>0).map(x=>[x.key,Number(x.proposedQuantity)]));
     const pdf=pdfOrder(),ranks=new Map(pdf.map((k,i)=>[k,i]));
-    return unifiedQueue().filter(x=>!x.registered).sort((a,b)=>pdf.length?
-      (ranks.has(a.key)?ranks.get(a.key):Number.MAX_SAFE_INTEGER)-(ranks.has(b.key)?ranks.get(b.key):Number.MAX_SAFE_INTEGER)||
-      String(a.date).localeCompare(String(b.date)):
+    return unifiedQueue().filter(x=>!x.registered&&(!pdf.length||ranks.has(x.key))).sort((a,b)=>pdf.length?
+      ranks.get(a.key)-ranks.get(b.key):
       (priorities.get(b.key)||builtIn.get(String(b.no)+'|'+String(b.date))||0)-(priorities.get(a.key)||builtIn.get(String(a.no)+'|'+String(a.date))||0)||String(a.date).localeCompare(String(b.date))||String(a.key).localeCompare(String(b.key)));
   };
   const importPriority=raw=>{
@@ -735,6 +749,7 @@
     check();
     const existing=batchRead();
     if(existing?.running)fail('Batch already running');
+    if(pendingOutsidePdf(pdfOrder()))fail(pdfScopeError());
     const selected=found().filter(x=>x.box.checked);
     const drafted=draft();
     // Never delete server-side draft rows or resend an invoice after an ambiguous save.
@@ -744,7 +759,7 @@
     if(selected.length)fail('ردیف کالای انتخاب‌شده از قبل وجود دارد ('+selected.length+'). انتخاب فعلی حفظ شد؛ ابتدا آن را بررسی کنید.');
     if(state?.lines?.length){
       if(state.temporalPolicyVersion!==2)fail('فاکتور قبلی در حافظه با نسخه قدیمی است؛ وضعیت را بررسی کنید، پاک‌سازی خودکار ممنوع است.');
-      const current=state.invoice?.key||state.key||'existing-invoice';
+      const current=pendingInvoiceKey();
       const resumed={running:true,stage:'resuming-existing-invoice',cursor:0,processed:[],current:{key:current},startedAt:new Date().toISOString()};
       batchWrite(resumed);
       return batchTick();
@@ -756,12 +771,21 @@
   };
   const batchTick=()=>{
     const b=batchRead();if(!b?.running)return batchStatus();
+    const order=pdfOrder();
+    if(!order.length||pendingOutsidePdf(order)){
+      b.running=false;b.stage=order.length?'outside-pdf-scope':'pdf-order-missing';
+      b.lastResult=order.length?pdfScopeError():'فهرست PDF دیگر در دسترس نیست؛ اجرای گروهی متوقف شد.';
+      batchWrite(b);return b;
+    }
     if(state?.tempSave){b.running=false;b.stage='awaiting-server-save-verification';b.pendingInvoice=state.tempSave.invoice;batchWrite(b);return b}
     if(state?.lines?.length){
       if(state.temporalPolicyVersion!==2){b.running=false;b.stage='old-state-blocked';batchWrite(b);return b}
       try{const result=resume();
         // The same-page handler may have recorded a type-scoped search miss.
         const misses=batchRead()?.supplierMisses;if(misses)b.supplierMisses=misses;
+        if(result===INCOMPLETE_BATCH){
+          b.running=false;b.stage='manual-review-incomplete-invoice';b.lastResult=result;batchWrite(b);return b;
+        }
         if(result==='No available stock.'){
           if(draft().length || found().some(x=>x.box.checked) || norm($('txt_InvoiceNo')?.value)){
             b.running=false;b.stage='manual-review-existing-form';b.lastResult='No stock, but form is not empty';batchWrite(b);return b;
@@ -1001,7 +1025,7 @@
     const panel=document.createElement('div');panel.id='imed-mobile-controls-v240';
     panel.style.cssText='position:fixed;bottom:8px;right:8px;z-index:2147483647;background:#172338;color:white;padding:8px;border-radius:12px;box-shadow:0 2px 14px #0008;width:min(290px,calc(100vw - 24px));font:13px sans-serif;direction:rtl';
     const bar=document.createElement('div');bar.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:8px';
-    const title=document.createElement('span');title.textContent='IMED v2.70 | فروش سپیدار';
+    const title=document.createElement('span');title.textContent='IMED v2.71 | فروش سپیدار';
     const toggle=document.createElement('button');toggle.type='button';toggle.textContent='−';toggle.setAttribute('aria-label','جمع کردن پنل');
     toggle.style.cssText='background:#fff;color:#172338;border:0;border-radius:7px;padding:4px 10px;font-size:18px';
     bar.append(title,toggle);panel.append(bar);
@@ -1041,7 +1065,7 @@
     const d=diagnose();
     // Keep the large legacy helper hidden; the compact mobile control panel is restored.
     if(!correctPage() || !d.ircField || !d.searchButton || !d.form) {
-      console.warn('IMED v2.70 loaded; page controls not ready. No operation performed. Run IMED.diagnose().');
+      console.warn('IMED v2.71 loaded; page controls not ready. No operation performed. Run IMED.diagnose().');
       return;
     }
     if(batchRead()?.running && state?.lines?.length && state.temporalPolicyVersion===2) { window.setTimeout(()=>{if(batchRead()?.running)batchTick()},1200); }
@@ -1049,6 +1073,6 @@
     else { batchAudit(); console.info('IMED: preflight only; date and duplicate checks disabled; no automatic submission.'); }
   };
   if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',()=>{mobileControls();boot()},{once:true}); else {mobileControls();boot();}
-  return 'IMED v2.70 installed (embedded reference data, compact mobile panel)';
+  return 'IMED v2.71 installed (embedded reference data, compact mobile panel)';
 })()
 ;
