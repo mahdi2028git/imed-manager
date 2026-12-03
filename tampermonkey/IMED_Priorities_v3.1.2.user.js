@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         IMED Priorities — ثبت خودکار بر اساس اولویت‌ها
 // @namespace    https://github.com/mahdi2028git/imed-manager
-// @version      3.1.7
+// @version      3.1.8
 // @updateURL    https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Priorities_v3.1.2.user.js
 // @downloadURL  https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Priorities_v3.1.2.user.js
 // @match        https://register.imed.ir/SaleDistribution/Dist/*
@@ -87,6 +87,34 @@
     console.table(preview);
     log('۴۵۳ فاکتور در دسترس هستند؛ این دستور فقط پیش‌نمایش است و هیچ سندی ارسال نمی‌کند.');
     return preview;
+  }
+  // The PDF-derived 453 invoices are automatically loaded in their original order.
+  // Missing recipient or ambiguous provider information is never fabricated.
+  async function prepareEmbeddedQueue() {
+    const data=await loadEmbeddedInvoices();
+    requireThat(data.invoices[0]?.invoiceNumber==='1228','اولویت اول PDF باید ۱۲۲۸ باشد');
+    const q=data.invoices.map((g,i)=>{
+      const lines=(g.items||[]).map(x=>({
+        irc:String(x.irc||''),qty:x.quantity,price:x.unitPriceRial,
+        provider_id:x.providerIds?.length===1?Number(x.providerIds[0]):null,
+        inventory_ids:(x.inventoryIds||[]).map(String)
+      }));
+      const reasons=[];
+      if(!g.invoiceNumber||!/^\\d{4}\\/\\d{2}\\/\\d{2}$/.test(g.date||''))reasons.push('شماره یا تاریخ نامشخص');
+      if(g.requiresReview||!lines.length)reasons.push('نیازمند بررسی PDF');
+      if(lines.some(x=>!/^\\d{16}$/.test(x.irc)||!Number.isSafeInteger(x.qty)||x.qty<=0||!Number.isSafeInteger(x.price)||x.price<=0))reasons.push('ردیف نامعتبر');
+      if(lines.some(x=>![1,2,3,4,5].includes(x.provider_id)))reasons.push('نوع تأمین‌کننده مبهم');
+      // PDF contains no verified recipient/university; these must be supplied and verified.
+      reasons.push('گیرنده و دانشگاه تأیید نشده');
+      return {priority_rank:i+1,no:String(g.invoiceNumber||''),date:g.date||'',lines,
+        receiver:null,university:null,requiresReview:reasons.length>0,reasons};
+    });
+    requireThat(q.length===453,'تعداد فاکتورها با PDF تطبیق ندارد');
+    await input('queue',q);
+    console.table(q.map(x=>({priority:x.priority_rank,invoice:x.no,date:x.date,
+      lines:x.lines.length,status:x.reasons.join('؛ ')})));
+    log('۴۵۳ فاکتور به ترتیب PDF ذخیره شدند؛ موارد تأییدنشده ثبت نمی‌شوند.');
+    return q;
   }
   const priorityManifestURL='https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_453_priority_manifest.json';
   async function mergePriorityManifest(q) {
@@ -380,28 +408,17 @@
     finally{busy=false;}
   }
   async function start(){
-    if(session()?.on)return;
-    const old=session();
-    if(old&&old.phase!=='done'){
-      requireThat(old.phase!=='awaiting_issue_authorization','صدور این فاکتور مجوز اختصاصی ندارد؛ صف را از داده معتبر جدید راه‌اندازی کن');
-      requireThat(old.phase!=='issued'||/با موفقیت صادر گردید/.test(document.body.innerText),'ابتدا نتیجه صدور قبلی را بررسی کن');
-      old.on=true;delete old.error;save(old);return tick();
+    const q=await prepareEmbeddedQueue();
+    // Never submit an invoice using guessed receiver or historical stock.
+    const ready=q.filter(x=>!x.requiresReview);
+    if(!ready.length){
+      log('صف از PDF بارگذاری شد؛ ثبت خودکار تا تأیید گیرنده و موجودی زنده غیرفعال است.');
+      return {total:q.length,ready:0,requiresReview:q.length};
     }
-    requireThat(isList()&&el('GV_IRC')&&!Array.from(el('GV_IRC').querySelectorAll('a')).some(a=>digits(a.textContent)==='1'),'شروع از صفحه اول لیست توزیع');
-    const folder=document.createElement('input');folder.type='file';folder.webkitdirectory=true;
-    folder.onchange=async()=>{try{
-      let q;
-      const owner=crypto.randomUUID();
-      await navigator.locks.request(key,async()=>{
-        requireThat(!localStorage.getItem(key+'.owner'),'یک صف قبلی فعال است');
-        q=await configure(folder.files);
-        localStorage.setItem(key+'.owner',owner);save({owner,on:true,phase:'scan',cursor:0,page:1,history:{}});
-      });log('تعداد فاکتورهای ورودی',q.length);await tick();
-    }catch(e){console.warn(e.message);}};
-    folder.click();
+    requireThat(false,'ثبت خودکار تنها پس از تأیید گیرنده و موجودی زنده مجاز است');
   }
   function stop(){const s=session();if(s){s.on=false;save(s);}log('متوقف شد');}
-  window.IMEDPriorities={start,stop,status:session,receipts,loadEmbeddedInvoices,previewPriorityQueue};
+  window.IMEDPriorities={start,stop,status:session,receipts,loadEmbeddedInvoices,previewPriorityQueue,prepareEmbeddedQueue};
   // Legacy alias retained for older browser-console commands.
   window.IMED158=window.IMEDPriorities;
   const controls=document.createElement('div');controls.dir='rtl';
