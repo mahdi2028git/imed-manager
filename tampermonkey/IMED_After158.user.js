@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         IMED Priorities — ثبت خودکار بر اساس اولویت‌ها
 // @namespace    https://github.com/mahdi2028git/imed-manager
-// @version      3.0.7
+// @version      3.0.8
 // @updateURL    https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_After158.user.js
 // @downloadURL  https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_After158.user.js
 // @match        https://register.imed.ir/SaleDistribution/Dist/*
@@ -19,7 +19,7 @@
   const text = value => String(value ?? '').normalize('NFKC').replace(/ي/g,'ی').replace(/ك/g,'ک').replace(/\s+/g,' ').trim();
   const digits = value => text(value).replace(/[۰-۹]/g,c=>String(c.charCodeAt(0)-1776)).replace(/[٠-٩]/g,c=>String(c.charCodeAt(0)-1632));
   const dateOf = value => digits(value).split('/').map(x=>x.padStart(2,'0')).join('/');
-  const log = (...args) => console.info('[IMED 158]', ...args);
+  const log = (...args) => console.info('[IMED Priorities]', ...args);
   const requireThat = (ok, msg) => { if (!ok) throw Error(msg); };
   const delay = ms => new Promise(resolve=>setTimeout(resolve,ms));
   const session = () => JSON.parse(sessionStorage.getItem(key) || 'null');
@@ -44,12 +44,12 @@
     const keys=new Set();
     for(const g of q){
       requireThat(/^\d+$/.test(g.no)&&/^\d{4}\/\d{2}\/\d{2}$/.test(g.date)&&
-        (g.date>'1397/05/06'||(g.date==='1397/05/06'&&Number(g.no)>158)),'شماره یا تاریخ خارج از صف');
+        true,'شماره یا تاریخ خارج از صف');
       const id=g.date+'|'+g.no;
       requireThat(!keys.has(id)&&g.receiver&&g.university,'فاکتور تکراری یا گیرنده ناقص'); keys.add(id);
       // Attachment naming is optional: fiscal-year_invoice, e.g. 97_414.pdf.
       requireThat(g.lines?.length&&new Set(g.lines.map(x=>x.irc)).size===g.lines.length,'ردیف تکراری');
-      for(const x of g.lines) requireThat(/^\d{16}$/.test(x.irc)&&[x.qty,x.price].every(n=>Number.isSafeInteger(n)&&n>0),'ردیف نامعتبر');
+      for(const x of g.lines) { requireThat(/^\d{16}$/.test(x.irc)&&[x.qty,x.price].every(n=>Number.isSafeInteger(n)&&n>0),'ردیف نامعتبر'); requireThat([1,2,3,4,5].includes(Number(x.provider_id)),'نوع تأمین‌کننده برای IRC مشخص نیست: '+x.irc); }
     }
     for (const g of q) {
       if (!g.date.startsWith('1405/')) continue;
@@ -61,7 +61,7 @@
         requireThat(!x.distribution_date || /^\d{4}\/\d{2}\/\d{2}$/.test(x.distribution_date),'تاریخ توزیع نامعتبر');
       }
     }
-    return q.sort((a,b)=>a.date.localeCompare(b.date)||Number(a.no)-Number(b.no));
+    return q.sort((a,b)=>Number(a.priority_rank ?? 999999)-Number(b.priority_rank ?? 999999)||a.date.localeCompare(b.date)||Number(a.no)-Number(b.no));
   }
   async function configure(files) {
     const map=new Map(Array.from(files,f=>[f.name,f]));
@@ -212,7 +212,16 @@
     if(await recoverDuplicate(s,g))return;
     const line=g.lines[s.line];
     if(s.phase==='search'){
-      if(line){set(el('txt_IRC'),line.irc);return action(s,'allocate',el('btn_search'));}
+      if(line){
+        // Provider ID is a per-line search dimension, distinct from receiver TypeID.
+        const provider = Array.from(document.querySelectorAll('select')).find(e =>
+          /(?:provider|supplier|manu|تامین|تأمین)/i.test([e.id,e.name,e.getAttribute('aria-label'),e.closest('td')?.previousElementSibling?.textContent].join(' ')));
+        requireThat(provider,'فهرست نوع تأمین‌کننده پیدا نشد؛ جست‌وجوی بدون نوع ممنوع');
+        const choice=Array.from(provider.options).find(o=>String(o.value)===String(line.provider_id));
+        requireThat(choice,'نوع تأمین‌کننده در فهرست موجود نیست: '+line.provider_id);
+        if(provider.value!==choice.value){set(provider,choice.value);return;}
+        set(el('txt_IRC'),line.irc);return action(s,'allocate',el('btn_search'));
+      }
       s.phase='fill';save(s);
     }
     if(s.phase==='allocate'){
