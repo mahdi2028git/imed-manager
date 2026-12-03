@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         IMED Priorities — ثبت خودکار بر اساس اولویت‌ها
 // @namespace    https://github.com/mahdi2028git/imed-manager
-// @version      3.1.20
+// @version      3.1.21
 // @updateURL    https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Priorities.user.js
 // @downloadURL  https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Priorities.user.js
 // @match        https://register.imed.ir/SaleDistribution/Dist/*
@@ -299,6 +299,7 @@
   }
   async function work(s) {
     if(s.phase==='scan')return scan(s);
+    requireThat(Array.isArray(s.alloc)||!['allocate','added','fill','header','attached'].includes(s.phase),'وضعیت تخصیص انبار خراب است؛ ثبت متوقف شد');
     if(s.phase==='issued'&&!document.body.innerText.includes('با موفقیت صادر گردید'))throw Error('صدور باید در فهرست توزیع بررسی شود؛ ارسال دوباره متوقف است');
     const q=await input('queue');
     requireThat(Array.isArray(q),'صف فاکتورها بارگذاری نشده؛ ابتدا «شروع خودکار» را دوباره اجرا کن');
@@ -444,7 +445,7 @@
         requireThat(localStorage.getItem(key+'.owner')===s.owner,'اجرا در تب دیگری است');
         await work(s);
       });
-    }catch(e){const latest=session();if(latest){latest.on=false;latest.error=e.message;save(latest);}console.warn('[IMED Priorities]',e.message);}
+    }catch(e){const latest=session();if(latest){latest.on=false;latest.error='مرحله '+latest.phase+': '+e.message;latest.errorStack=String(e.stack||'').slice(0,900);save(latest);}console.error('[IMED Priorities] tick',e);const panel=document.getElementById('imed-priorities-status');if(panel)panel.textContent='خطا: '+(latest?.error||e.message)+' | '+String(e.stack||'').split('\n').slice(0,2).join(' ');}
     finally{busy=false;}
   }
   async function start(){
@@ -469,7 +470,7 @@
       return;
     }
     if(old?.phase==='scan'||old?.phase==='next'||old?.phase==='search'||old?.phase==='allocate'||old?.phase==='added'||old?.phase==='fill'||old?.phase==='header'){
-      old.on=true;delete old.error;save(old);return tick();
+      old.on=true;delete old.error;delete old.errorStack;save(old);return tick();
     }
     const onForm=location.pathname.toLowerCase()===form.toLowerCase();
     requireThat(isList()||onForm,'صفحه فعلی فرم ثبت یا فهرست توزیع نیست. آدرس فعلی: '+location.pathname+' | فرم مورد انتظار: '+form);
@@ -495,14 +496,14 @@
   window.addEventListener('error',event=>{const message=event.error?.stack||event.message||'خطای نامشخص';console.error('[IMED Priorities] uncaught:',message);const panel=document.getElementById('imed-priorities-status');if(panel)panel.textContent='خطای اجرا: '+String(message).slice(0,450);});
   window.addEventListener('unhandledrejection',event=>{const message=event.reason?.stack||event.reason?.message||String(event.reason);console.error('[IMED Priorities] rejection:',message);const panel=document.getElementById('imed-priorities-status');if(panel)panel.textContent='خطای Promise: '+String(message).slice(0,450);});
   const controls=document.createElement('div');controls.dir='rtl';
-  const status=document.createElement('div');status.id='imed-priorities-status';status.style.cssText='background:#fff;color:#222;padding:8px;border:1px solid #888;max-width:420px;white-space:normal;font:13px sans-serif';status.textContent='IMED Priorities 3.1.20 آماده است';
+  const status=document.createElement('div');status.id='imed-priorities-status';status.style.cssText='background:#fff;color:#222;padding:8px;border:1px solid #888;max-width:420px;white-space:normal;font:13px sans-serif';status.textContent='IMED Priorities 3.1.21 آماده است';
   controls.style.cssText='position:fixed;bottom:8px;left:8px;z-index:99999;display:flex;flex-direction:column;gap:5px;background:#fff;padding:6px;border:1px solid #777';
   controls.append(status);
   for(const [label,fn] of [['▶ شروع خودکار',start],['▤ نمایش ۴۵۳ فاکتور',previewPriorityQueue],['■ توقف',stop]]){
-    const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=async()=>{status.textContent='در حال اجرا: '+label;try{const result=await fn();const state=session();status.textContent=state?.error||('مرحله: '+(state?.phase||'آماده')+' | بررسی‌شده: '+(state?.cursor||0)+'/453 | ردشده: '+(state?.skipped?.length||0)+' | رسید ثبت تأییدشده: '+Object.keys(receipts()).length);}catch(e){status.textContent='خطا: '+e.message+' | '+(e.stack||'').split('\n').slice(0,2).join(' ');console.error('[IMED Priorities]',e);}};controls.append(b);
+    const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=async()=>{status.textContent='در حال اجرا: '+label;try{await fn();const state=session();status.textContent=state?.error?('خطا: '+state.error+' | '+String(state.errorStack||'').split('\n').slice(0,2).join(' ')):('مرحله: '+(state?.phase||'آماده')+' | بررسی‌شده: '+(state?.cursor||0)+'/453 | ردشده: '+(state?.skipped?.length||0)+' | رسید ثبت تأییدشده: '+Object.keys(receipts()).length);}catch(e){status.textContent='خطا: '+e.message+' | '+(e.stack||'').split('\n').slice(0,2).join(' ');console.error('[IMED Priorities]',e);}};controls.append(b);
   }
   document.body.append(controls);
-  status.textContent='IMED Priorities v3.1.20 | '+(isList()?'فهرست توزیع':location.pathname.toLowerCase()===form.toLowerCase()?'فرم ثبت توزیع':'صفحه دیگر: '+location.pathname);
+  status.textContent='IMED Priorities v3.1.21 | '+(isList()?'فهرست توزیع':location.pathname.toLowerCase()===form.toLowerCase()?'فرم ثبت توزیع':'صفحه دیگر: '+location.pathname);
   setTimeout(tick,700);
   window.Sys?.WebForms?.PageRequestManager?.getInstance()?.add_endRequest(()=>setTimeout(tick,500));
   setInterval(()=>{const s=session();if(s?.phase==='done'&&localStorage.getItem(key+'.owner')===s.owner)localStorage.removeItem(key+'.owner');if(s?.on&&['header','attached'].includes(s.phase))tick();},4000);
