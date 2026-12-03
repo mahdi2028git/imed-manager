@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         IMED Priorities — ثبت خودکار بر اساس اولویت‌ها
 // @namespace    https://github.com/mahdi2028git/imed-manager
-// @version      3.1.6
+// @version      3.1.7
 // @updateURL    https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Priorities_v3.1.2.user.js
 // @downloadURL  https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Priorities_v3.1.2.user.js
 // @match        https://register.imed.ir/SaleDistribution/Dist/*
@@ -14,7 +14,7 @@
   const base = '/SaleDistribution/Dist/';
   const form = base + 'Dist_QuotaDistribution.aspx';
   const isList = () => Boolean(el('BtnExcel') && el('txtTrackID') && el('GV_IRC'));
-  const key = 'imed.after158.v3';
+  const key = 'imed.priorities.v3';
   const el = name => document.getElementById('ctl00_MainContent_' + name);
   const text = value => String(value ?? '').normalize('NFKC').replace(/ي/g,'ی').replace(/ك/g,'ک').replace(/\s+/g,' ').trim();
   const digits = value => text(value).replace(/[۰-۹]/g,c=>String(c.charCodeAt(0)-1776)).replace(/[٠-٩]/g,c=>String(c.charCodeAt(0)-1632));
@@ -73,6 +73,20 @@
     const data=await response.json();
     requireThat(data.registrationEnabled===false && data.invoices?.length===453,'داده فاکتورها معتبر نیست');
     return data;
+  }
+  async function previewPriorityQueue() {
+    const data=await loadEmbeddedInvoices();
+    const preview=data.invoices.map((invoice,index)=>({
+      priority:index+1,
+      invoice:invoice.invoiceNumber,
+      date:invoice.date,
+      items:invoice.items?.length||0,
+      requiresReview:!!invoice.requiresReview
+    }));
+    requireThat(preview[0]?.invoice==='1228','اولویت اول با فایل مرجع تطابق ندارد');
+    console.table(preview);
+    log('۴۵۳ فاکتور در دسترس هستند؛ این دستور فقط پیش‌نمایش است و هیچ سندی ارسال نمی‌کند.');
+    return preview;
   }
   const priorityManifestURL='https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_453_priority_manifest.json';
   async function mergePriorityManifest(q) {
@@ -362,7 +376,7 @@
         requireThat(localStorage.getItem(key+'.owner')===s.owner,'اجرا در تب دیگری است');
         await work(s);
       });
-    }catch(e){const latest=session();if(latest){latest.on=false;latest.error=e.message;save(latest);}console.warn('[IMED 158]',e.message);}
+    }catch(e){const latest=session();if(latest){latest.on=false;latest.error=e.message;save(latest);}console.warn('[IMED Priorities]',e.message);}
     finally{busy=false;}
   }
   async function start(){
@@ -387,11 +401,12 @@
     folder.click();
   }
   function stop(){const s=session();if(s){s.on=false;save(s);}log('متوقف شد');}
-  window.IMEDPriorities={start,stop,status:session,receipts,loadEmbeddedInvoices};
+  window.IMEDPriorities={start,stop,status:session,receipts,loadEmbeddedInvoices,previewPriorityQueue};
+  // Legacy alias retained for older browser-console commands.
   window.IMED158=window.IMEDPriorities;
   const controls=document.createElement('div');controls.dir='rtl';
   controls.style.cssText='position:fixed;bottom:8px;left:8px;z-index:99999;display:flex;gap:5px';
-  for(const [label,fn] of [['▶ شروع خودکار',start],['■ توقف',stop]]){
+  for(const [label,fn] of [['▶ شروع خودکار',start],['▤ نمایش ۴۵۳ فاکتور',previewPriorityQueue],['■ توقف',stop]]){
     const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=()=>Promise.resolve(fn()).catch(e=>console.warn(e.message));controls.append(b);
   }
   document.body.append(controls);setTimeout(tick,700);
