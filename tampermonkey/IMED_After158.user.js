@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         IMED Priorities — ثبت خودکار بر اساس اولویت‌ها
 // @namespace    https://github.com/mahdi2028git/imed-manager
-// @version      3.0.9
+// @version      3.1.0
 // @updateURL    https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_After158.user.js
 // @downloadURL  https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_After158.user.js
 // @match        https://register.imed.ir/SaleDistribution/Dist/*
@@ -63,10 +63,39 @@
     }
     requireThat(q.every(g=>Number.isInteger(g.priority_rank)&&g.priority_rank>=1),'رتبه اولویت PDF برای تمام فاکتورها لازم است'); return q.sort((a,b)=>a.priority_rank-b.priority_rank||a.date.localeCompare(b.date)||Number(a.no)-Number(b.no);
   }
+  const priorityManifestURL='https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_453_priority_manifest.json';
+  async function mergePriorityManifest(q) {
+    const response=await fetch(priorityManifestURL,{cache:'no-store'});
+    requireThat(response.ok,'دریافت فهرست اولویت ۴۵۳ فاکتور ناموفق بود');
+    const manifest=await response.json();
+    requireThat(manifest.invoices?.length===453,'فهرست اولویت کامل نیست');
+    const invoiceMap=new Map(manifest.invoices.filter(x=>x.invoice_no&&x.invoice_date).map(x=>[x.invoice_date+'|'+x.invoice_no,x]));
+    const providerMap=new Map();
+    for(const invoice of manifest.invoices)for(const line of invoice.lines||[]){
+      if(line.provider_ids?.length===1){
+        const old=providerMap.get(line.irc);
+        requireThat(!old||old===line.provider_ids[0],'تعارض نوع تأمین‌کننده IRC: '+line.irc);
+        providerMap.set(line.irc,line.provider_ids[0]);
+      }
+    }
+    for(const g of q){
+      const found=invoiceMap.get(g.date+'|'+g.no);
+      requireThat(found,'فاکتور در PDF اولویت‌بندی پیدا نشد: '+g.no);
+      requireThat(!found.requires_review,'اطلاعات PDF این فاکتور نیازمند بررسی است: '+g.no);
+      g.priority_rank=found.priority_rank;
+      for(const line of g.lines){
+        const provider=providerMap.get(line.irc);
+        requireThat(provider,'نوع تأمین‌کننده IRC در PDF مشخص نیست: '+line.irc);
+        requireThat(line.provider_id==null||Number(line.provider_id)===provider,'نوع تأمین‌کننده با PDF مغایرت دارد: '+line.irc);
+        line.provider_id=provider;
+      }
+    }
+    return q;
+  }
   async function configure(files) {
     const map=new Map(Array.from(files,f=>[f.name,f]));
     const json=map.get('queue.json'); requireThat(json,'پوشه حاوی queue.json را انتخاب کن');
-    const q=validate(JSON.parse(await json.text()),map);
+    const q=validate(await mergePriorityManifest(JSON.parse(await json.text())),map);
     for(const g of q) {
       const prefix=g.date.slice(2,4)+'_'+g.no; const file=map.get(g.file)||Array.from(map.values()).find(f=>new RegExp('^'+prefix+'(?:[._-]|$)','i').test(f.name) && /\.(pdf|png|jpe?g)$/i.test(f.name));
       if (!file) continue;
