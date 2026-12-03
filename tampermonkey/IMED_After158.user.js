@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         IMED — ثبت خودکار بعد از ۱۵۸
+// @name         IMED Priorities — ثبت خودکار بر اساس اولویت‌ها
 // @namespace    https://github.com/mahdi2028git/imed-manager
-// @version      3.0.6
+// @version      3.0.7
 // @updateURL    https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_After158.user.js
 // @downloadURL  https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_After158.user.js
 // @match        https://register.imed.ir/SaleDistribution/Dist/*
