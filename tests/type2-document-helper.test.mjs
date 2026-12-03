@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 const src = readFileSync(new URL('../tampermonkey/IMED_Type2_Sepidar.user.js', import.meta.url), 'utf8');
 assert.match(src, /^\/\/ @version 2\.71$/m);
@@ -51,7 +53,7 @@ const fakeStorage = () => {
   const values=new Map();
   return {getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value)};
 };
-const runFixture = (initial='1',withControl=true,disabledType=null,pending=null) => {
+const runFixture = (initial='1',withControl=true,disabledType=null,pending=null,script=src) => {
   const localStorage=fakeStorage(),sessionStorage=fakeStorage(),form={},clicks=[],changes=[];
   if(pending)sessionStorage.setItem('IMED.draft.sepidar.v37',JSON.stringify(pending));
   const irc={value:'',form,dispatchEvent(){}};
@@ -67,8 +69,9 @@ const runFixture = (initial='1',withControl=true,disabledType=null,pending=null)
   const console={info(){},warn(){},log(){},table(){}};
   class Event { constructor(type) {this.type=type;} }
   const fakeInvoice={date:'1397/01/02',no:'999999',customer:'بیمارستان آزمایشی',rows:[{irc:'1111222233334444',ids:['1000001','1000002','1000003'],quantity:20,price:100,product:'آزمایشی'}]};
-  const fixtureScript=src.replace('const EMBEDDED = [','const EMBEDDED = ['+JSON.stringify(fakeInvoice)+',')
-    .replace('const POSITIVE_IRCS = new Set([','const POSITIVE_IRCS = new Set(["1111222233334444",');
+  const fixtureScript=script.replace('const EMBEDDED = [','const EMBEDDED = ['+JSON.stringify(fakeInvoice)+',')
+    .replace('const POSITIVE_IRCS = new Set([','const POSITIVE_IRCS = new Set(["1111222233334444",')
+    .replace('const PDF_INVOICE_LEDGER = [','const PDF_INVOICE_LEDGER = [{"no":"999999","date":"1397/01/02","registered":false},');
   const boot=new Function('window','document','location','localStorage','sessionStorage','Event','console',fixtureScript);
   boot(window,document,location,localStorage,sessionStorage,Event,console);
   return {imed:window.IMED,clicks,changes,type,sessionStorage,localStorage,elements,form};
@@ -183,3 +186,37 @@ assert.deepEqual(omitted.clicks,[]);
 assert.throws(()=>incomplete.imed.resume(),/Type 2 control unavailable/,
   'The strict incomplete rule does not replace the separate manual-flow checks');
 console.log('Incomplete batch drafts are preserved without temporary save');
+
+
+// Build from synthetic data only. The rendered private file is never checked in.
+const builderPath=fileURLToPath(new URL('../tampermonkey/build_private_userscript.py',import.meta.url));
+const driver=[
+  'import json, runpy, sys',
+  'build = runpy.run_path(sys.argv[1])["build_private_userscript"]',
+  'source, keys, pairs = json.load(sys.stdin)',
+  'sys.stdout.buffer.write(build(source, keys, pairs).encode("utf-8"))'
+].join('\n');
+const builtScript=execFileSync('python3',['-B','-c',driver,builderPath],{
+  input:JSON.stringify([src,['97_999999'],[[fixtureIRC,'1000003','5']]]),
+  encoding:'utf8',maxBuffer:8_000_000
+});
+assert.match(builtScript,/^\/\/ @version 2\.71\.1$/m);
+assert.doesNotMatch(builtScript,/@(?:updateURL|downloadURL)/);
+const bundled=runFixture('1',true,null,null,builtScript);
+bundled.localStorage.setItem(orderKey,JSON.stringify(['97_254']));
+bundled.localStorage.setItem('IMED.supplier-type-map.v1','{"types":{}}');
+assert.deepEqual(bundled.imed.priorityQueue().map(item=>item.key),['97_999999']);
+assert.equal(bundled.imed.batchStart().stage,'invoice-in-progress');
+assert.deepEqual(bundled.clicks,[[fixtureIRC,'5']]);
+assert.equal(bundled.localStorage.getItem(orderKey),'["97_254"]');
+assert.equal(bundled.localStorage.getItem('IMED.supplier-type-map.v1'),'{"types":{}}');
+const pausedBundle=runFixture('1',true,null,pendingState,builtScript);
+pausedBundle.sessionStorage.setItem(batchKey,JSON.stringify({running:true,cursor:0,processed:[]}));
+assert.equal(pausedBundle.imed.batchTick().stage,'private-bundle-scope-blocked');
+assert.equal(pausedBundle.sessionStorage.getItem(stateKey),JSON.stringify(pendingState));
+assert.deepEqual(pausedBundle.clicks,[]);
+const invalidBundle=runFixture('1',true,null,null,builtScript.replace('"types":{"1111222233334444|1000003":"5"}','"types":{}'));
+assert.deepEqual(invalidBundle.imed.priorityQueue(),[]);
+assert.throws(()=>invalidBundle.imed.batchStart(),/معتبر نیست/);
+assert.deepEqual(invalidBundle.clicks,[]);
+console.log('Private single-file bundle builder passed synthetic scope and validation checks');
