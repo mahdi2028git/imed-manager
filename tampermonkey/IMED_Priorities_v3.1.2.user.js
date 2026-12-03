@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         IMED Priorities — ثبت خودکار بر اساس اولویت‌ها
 // @namespace    https://github.com/mahdi2028git/imed-manager
-// @version      3.1.5
+// @version      3.1.6
 // @updateURL    https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Priorities_v3.1.2.user.js
 // @downloadURL  https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Priorities_v3.1.2.user.js
 // @match        https://register.imed.ir/SaleDistribution/Dist/*
@@ -264,7 +264,7 @@
     if(s.phase==='search'){
       if(line){
         // Provider ID is a per-line search dimension, distinct from receiver TypeID.
-        const provider = Array.from(document.querySelectorAll('select')).find(e =>
+        const provider = [el('drp_Manu'), ...Array.from(document.querySelectorAll('select'))].filter(Boolean).find(e =>
           /(?:provider|supplier|manu|تامین|تأمین)/i.test([e.id,e.name,e.getAttribute('aria-label'),e.closest('td')?.previousElementSibling?.textContent].join(' ')));
         requireThat(provider,'فهرست نوع تأمین‌کننده پیدا نشد؛ جست‌وجوی بدون نوع ممنوع');
         const choice=Array.from(provider.options).find(o=>String(o.value)===String(line.provider_id));
@@ -282,6 +282,8 @@
         if (!/موجودی کافی نیست:|کد انبار تأییدشده موجود نیست/.test(e.message)) throw e;
         s.skipped ||= [];
         s.skipped.push({invoice:g.no,date:g.date,irc:line.irc,reason:e.message});
+        // Mark the whole invoice as reviewed: never revisit its IRCs in this run.
+        s.history[g.date.slice(0,4)+'|'+g.no]=true;
         log('رد شدن فاکتور به علت موجودی ناکافی',g.no,line.irc);
         if (s.alloc.length || draft().length) {
           s.on=false;s.phase='needs_form_cleanup';
