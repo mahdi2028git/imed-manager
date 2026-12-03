@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         IMED Priorities — ثبت خودکار بر اساس اولویت‌ها
 // @namespace    https://github.com/mahdi2028git/imed-manager
-// @version      3.0.8
+// @version      3.0.9
 // @updateURL    https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_After158.user.js
 // @downloadURL  https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_After158.user.js
 // @match        https://register.imed.ir/SaleDistribution/Dist/*
@@ -49,7 +49,7 @@
       requireThat(!keys.has(id)&&g.receiver&&g.university,'فاکتور تکراری یا گیرنده ناقص'); keys.add(id);
       // Attachment naming is optional: fiscal-year_invoice, e.g. 97_414.pdf.
       requireThat(g.lines?.length&&new Set(g.lines.map(x=>x.irc)).size===g.lines.length,'ردیف تکراری');
-      for(const x of g.lines) { requireThat(/^\d{16}$/.test(x.irc)&&[x.qty,x.price].every(n=>Number.isSafeInteger(n)&&n>0),'ردیف نامعتبر'); requireThat([1,2,3,4,5].includes(Number(x.provider_id)),'نوع تأمین‌کننده برای IRC مشخص نیست: '+x.irc); }
+      for(const x of g.lines) { requireThat(/^\d{16}$/.test(x.irc)&&[x.qty,x.price].every(n=>Number.isSafeInteger(n)&&n>0),'ردیف نامعتبر'); requireThat([1,2,3,4,5].includes(Number(x.provider_id)),'نوع تأمین‌کننده برای IRC مشخص نیست یا چندگزینه‌ای است: '+x.irc); }
     }
     for (const g of q) {
       if (!g.date.startsWith('1405/')) continue;
@@ -61,7 +61,7 @@
         requireThat(!x.distribution_date || /^\d{4}\/\d{2}\/\d{2}$/.test(x.distribution_date),'تاریخ توزیع نامعتبر');
       }
     }
-    return q.sort((a,b)=>Number(a.priority_rank ?? 999999)-Number(b.priority_rank ?? 999999)||a.date.localeCompare(b.date)||Number(a.no)-Number(b.no));
+    requireThat(q.every(g=>Number.isInteger(g.priority_rank)&&g.priority_rank>=1),'رتبه اولویت PDF برای تمام فاکتورها لازم است'); return q.sort((a,b)=>a.priority_rank-b.priority_rank||a.date.localeCompare(b.date)||Number(a.no)-Number(b.no);
   }
   async function configure(files) {
     const map=new Map(Array.from(files,f=>[f.name,f]));
