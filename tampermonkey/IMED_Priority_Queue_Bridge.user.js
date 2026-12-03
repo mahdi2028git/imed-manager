@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name IMED Priority One-Click Draft Queue
 // @namespace https://github.com/mahdi2028git/imed-manager
-// @version 0.2.1
+// @version 0.2.2
 // @description One-click prioritized invoice preparation with safe pause on server-save, duplicate, or ambiguous state; no final issuance
 // @updateURL https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Priority_Queue_Bridge.user.js
 // @downloadURL https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Priority_Queue_Bridge.user.js
@@ -26,7 +26,7 @@
       if(!Number.isSafeInteger(q)||q<=0)throw Error('مقدار پیشنهادی نامعتبر: '+key);
       if(!/^14\d\d\/\d\d\/\d\d$/.test(String(x.date||'')))throw Error('تاریخ نامعتبر: '+key);
       return {key,date:String(x.date),proposedQuantity:q,status:'REVIEW_ONLY'};
-    }).sort((a,b)=>b.proposedQuantity-a.proposedQuantity||a.date.localeCompare(b.date)||a.key.localeCompare(b.key));
+    }); // Preserve the explicitly imported PDF queue order; never silently re-sort.
   };
   const read=()=>parse(localStorage.getItem(KEY)||'[]');
   const getRun=()=>{try{return JSON.parse(sessionStorage.getItem(RUN)||'null')}catch{return null}};
