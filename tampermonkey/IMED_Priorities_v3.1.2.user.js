@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         IMED Priorities — ثبت خودکار بر اساس اولویت‌ها
 // @namespace    https://github.com/mahdi2028git/imed-manager
-// @version      3.1.9
+// @version      3.1.10
 // @updateURL    https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Priorities_v3.1.2.user.js
 // @downloadURL  https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Priorities_v3.1.2.user.js
 // @match        https://register.imed.ir/SaleDistribution/Dist/*
@@ -13,7 +13,7 @@
   if (window !== window.top) return;
   const base = '/SaleDistribution/Dist/';
   const form = base + 'Dist_QuotaDistribution.aspx';
-  const isList = () => Boolean(el('BtnExcel') && el('txtTrackID') && el('GV_IRC'));
+  const isList = () => Boolean(el('GV_IRC') && (el('BtnExcel') || el('txtTrackID')));
   const key = 'imed.priorities.v3';
   const el = name => document.getElementById('ctl00_MainContent_' + name);
   const text = value => String(value ?? '').normalize('NFKC').replace(/ي/g,'ی').replace(/ك/g,'ک').replace(/\s+/g,' ').trim();
@@ -429,7 +429,7 @@
     if(old?.phase==='scan'||old?.phase==='next'||old?.phase==='search'||old?.phase==='allocate'||old?.phase==='added'||old?.phase==='fill'||old?.phase==='header'){
       old.on=true;delete old.error;save(old);return tick();
     }
-    requireThat(isList(),'برای شروع، صفحه اول فهرست توزیع آیمد را باز کن.');
+    requireThat(isList(),'صفحه فهرست توزیع شناسایی نشد؛ فیلد GV_IRC یا BtnExcel در این صفحه نیست.');
     const q=await prepareEmbeddedQueue();
     const owner=crypto.randomUUID();
     localStorage.setItem(key+'.owner',owner);
@@ -450,9 +450,11 @@
   // Legacy alias retained for older browser-console commands.
   window.IMED158=window.IMEDPriorities;
   const controls=document.createElement('div');controls.dir='rtl';
-  controls.style.cssText='position:fixed;bottom:8px;left:8px;z-index:99999;display:flex;gap:5px';
+  const status=document.createElement('div');status.style.cssText='background:#fff;color:#222;padding:8px;border:1px solid #888;max-width:420px;white-space:normal;font:13px sans-serif';status.textContent='IMED Priorities 3.1.10 آماده است';
+  controls.style.cssText='position:fixed;bottom:8px;left:8px;z-index:99999;display:flex;flex-direction:column;gap:5px;background:#fff;padding:6px;border:1px solid #777';
+  controls.append(status);
   for(const [label,fn] of [['▶ شروع خودکار',start],['▤ نمایش ۴۵۳ فاکتور',previewPriorityQueue],['■ توقف',stop]]){
-    const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=()=>Promise.resolve(fn()).catch(e=>console.warn(e.message));controls.append(b);
+    const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=async()=>{status.textContent='در حال اجرا: '+label;try{const result=await fn();const state=session();status.textContent=state?.error||('وضعیت: '+(state?.phase||'بارگذاری انجام شد')+' | '+(state?.cursor||0)+' / 453'+(result?.requiresReview?' | نیازمند بررسی: '+result.requiresReview:''));}catch(e){status.textContent='خطا: '+e.message;console.warn('[IMED Priorities]',e);}};controls.append(b);
   }
   document.body.append(controls);setTimeout(tick,700);
   window.Sys?.WebForms?.PageRequestManager?.getInstance()?.add_endRequest(()=>setTimeout(tick,500));
