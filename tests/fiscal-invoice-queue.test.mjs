@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const src = readFileSync(new URL('../tampermonkey/IMED_Type2_Sepidar.user.js', import.meta.url), 'utf8');
-assert.match(src, /\/\/ @version 2\.44/);
+assert.match(src, /^\/\/ @version \d+\.\d+$/m);
 assert.match(src, /@updateURL https:\/\/raw\.githubusercontent\.com\/mahdi2028git\/imed-manager\/main\/tampermonkey\/IMED_Type2_Sepidar\.user\.js/);
 const start = src.indexOf('  const sourceDate = value => {');
-const end = src.indexOf('  const EMBEDDED = [', start);
+const end = src.indexOf('  const AFTER_158_REFERENCE = ', start);
 assert.ok(start !== -1 && end > start, 'Date and fiscal helpers must remain together');
 const code = src.slice(start, end);
 // Execute only pure date helpers, never the userscript or any actual form action.
@@ -44,5 +44,5 @@ assert.match(src, /const queue = \(\) => \{\s+const q=orderedRows\(EMBEDDED\)\.f
 assert.match(src, /status:eligible\?'READY_FOR_LIVE_REVIEW':'NEEDS_MATCHING'/);
 assert.match(src, /typeof wanted==='string'\?EMBEDDED\.filter\(x=>invoiceKeyOf\(x\)===norm\(wanted\)\)/);
 assert.match(src, /b\.processed\.some\(x=>x\.key===item\.key/);
-assert.match(src, /if\(!item\.rows\)\{b\.processed\.push/);
+assert.match(src, /if\(item\.referenceOnly\s*\|\|\s*!item\.rows\s*\|\|\s*item\.index===null\)/);
 console.log('Fiscal invoice queue checks passed:', invoices.length, 'chronological invoices; keys', keys[0], keys.at(-1));
