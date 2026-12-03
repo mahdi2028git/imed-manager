@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         IMED Priorities — ثبت خودکار بر اساس اولویت‌ها
 // @namespace    https://github.com/mahdi2028git/imed-manager
-// @version      3.1.17
+// @version      3.1.18
 // @updateURL    https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Priorities.user.js
 // @downloadURL  https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Priorities.user.js
 // @match        https://register.imed.ir/SaleDistribution/Dist/*
@@ -213,7 +213,13 @@
     const normalize=s=>text(s).replace(/[\u200c\u200f\u200e]/g,'').replace(/[()（）]/g,' ').replace(/^(بیمارستان|دانشگاه علوم پزشکی و خدمات بهداشتی درمانی|دانشگاه علوم پزشکی)\s*/,'').replace(/\s+/g,'');
     const hospitalQuery=normalize(wanted).replace(/^(?:صبا\s*داروی\s*میلاد|داروخانه)\s*/,'').replace(/^بیمارستان\s*/,'').trim();
     const target=name==='drp_Hospitals1'&&hospitalQuery?hospitalQuery:normalize(wanted);
-    const same=a=>normalize(a)===target|| (name==='drp_Hospitals1'&&target.length>=4&&new RegExp('(?:^|\\s)'+target.replace(/[.*+?^${}()|[\]\\]/g,'\\    const normalize=s=>text(s).replace(/^(بیمارستان|دانشگاه علوم پزشکی و خدمات بهداشتی درمانی|دانشگاه علوم پزشکی)\s*/,'').replace(/\s+/g,'');')+'(?:$|\\s)').test(normalize(a)));
+    const same=a=>{
+      const candidate=normalize(a);
+      if(candidate===target)return true;
+      if(name!=='drp_Hospitals1'||target.length<4)return false;
+      const escaped=target.replace(/[.*+?^\$\{\}()|[\]\\]/g,'\\$&');
+      return new RegExp('(?:^|\\s)'+escaped+'(?:$|\\s)').test(candidate);
+    };
     requireThat(c||el(name),'فهرست در دسترس نیست: '+name);
     if(c?.GetSelectedItem&&same(c.GetSelectedItem()?.text)&&c.GetValue())return true;
     if(typeof c?.GetItemCount==='function'){
@@ -480,14 +486,14 @@
   // Legacy alias retained for older browser-console commands.
   window.IMED158=window.IMEDPriorities;
   const controls=document.createElement('div');controls.dir='rtl';
-  const status=document.createElement('div');status.style.cssText='background:#fff;color:#222;padding:8px;border:1px solid #888;max-width:420px;white-space:normal;font:13px sans-serif';status.textContent='IMED Priorities 3.1.17 آماده است';
+  const status=document.createElement('div');status.style.cssText='background:#fff;color:#222;padding:8px;border:1px solid #888;max-width:420px;white-space:normal;font:13px sans-serif';status.textContent='IMED Priorities 3.1.18 آماده است';
   controls.style.cssText='position:fixed;bottom:8px;left:8px;z-index:99999;display:flex;flex-direction:column;gap:5px;background:#fff;padding:6px;border:1px solid #777';
   controls.append(status);
   for(const [label,fn] of [['▶ شروع خودکار',start],['▤ نمایش ۴۵۳ فاکتور',previewPriorityQueue],['■ توقف',stop]]){
     const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=async()=>{status.textContent='در حال اجرا: '+label;try{const result=await fn();const state=session();status.textContent=state?.error||('مرحله: '+(state?.phase||'آماده')+' | بررسی‌شده: '+(state?.cursor||0)+'/453 | ردشده: '+(state?.skipped?.length||0)+' | رسید ثبت تأییدشده: '+Object.keys(receipts()).length);}catch(e){status.textContent='خطا: '+e.message;console.warn('[IMED Priorities]',e);}};controls.append(b);
   }
   document.body.append(controls);
-  status.textContent='IMED Priorities v3.1.17 | '+(isList()?'فهرست توزیع':location.pathname.toLowerCase()===form.toLowerCase()?'فرم ثبت توزیع':'صفحه دیگر: '+location.pathname);
+  status.textContent='IMED Priorities v3.1.18 | '+(isList()?'فهرست توزیع':location.pathname.toLowerCase()===form.toLowerCase()?'فرم ثبت توزیع':'صفحه دیگر: '+location.pathname);
   setTimeout(tick,700);
   window.Sys?.WebForms?.PageRequestManager?.getInstance()?.add_endRequest(()=>setTimeout(tick,500));
   setInterval(()=>{const s=session();if(s?.phase==='done'&&localStorage.getItem(key+'.owner')===s.owner)localStorage.removeItem(key+'.owner');if(s?.on&&['header','attached'].includes(s.phase))tick();},4000);
