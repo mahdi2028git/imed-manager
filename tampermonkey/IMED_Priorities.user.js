@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         IMED Priorities — ثبت خودکار بر اساس اولویت‌ها
 // @namespace    https://github.com/mahdi2028git/imed-manager
-// @version      3.1.24
+// @version      3.1.25
 // @updateURL    https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Priorities.user.js
 // @downloadURL  https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Priorities.user.js
 // @match        https://register.imed.ir/SaleDistribution/Dist/*
@@ -129,6 +129,11 @@
     const selected=q.filter(g=>top10Invoices.has(String(g.no)));
     requireThat(selected.length===10 && new Set(selected.map(g=>g.no)).size===10,'هر ۱۰ فاکتور در داده مرجع پیدا نشد');
     selected.forEach((g,i)=>g.priority_rank=i+1);
+    // Preflight the complete ten-invoice batch before any portal mutation.
+    // A partial or ambiguous batch must not be issued automatically.
+    const invalid=selected.filter(g=>g.requiresReview||!g.receiver||!g.university);
+    requireThat(!invalid.length,'ثبت خودکار متوقف: فاکتورهای نیازمند بررسی: '+invalid.map(g=>g.no+' ('+g.reasons.join('، ')+')').join('؛ '));
+    validate(selected,{});
     await input('queue',selected);
     console.table(selected.map(x=>({priority:x.priority_rank,invoice:x.no,date:x.date,
       lines:x.lines.length,status:x.reasons.join('؛ ')})));
@@ -273,7 +278,7 @@
     const next=Array.from(table.querySelectorAll('a')).find(a=>digits(a.textContent)===String(page+1));
     if(next){s.page=page+1;save(s);next.click();return;}
     requireThat(!Array.from(table.querySelectorAll('a')).some(a=>/\.\.\.|…/.test(a.textContent)),'صفحه‌بندی بیشتر نیاز به بررسی دارد');
-    s.phase='next';save(s);location.assign(form);
+    s.historyScanComplete=true;s.phase='next';save(s);location.assign(form);
   }
   function action(s,phase,button){
     requireThat(button&&!button.disabled,'دکمه سامانه در دسترس نیست');
@@ -451,11 +456,16 @@
     if(!session()?.on)return;
     // Fail closed: authorization must be attached to this exact invoice in the input manifest.
     // An unapproved invoice may be drafted but must never be issued automatically.
-    if (true) {
-      s.on=false;s.phase='awaiting_issue_authorization';save(s);
-      log('فرم برای بررسی دستی متوقف شد؛ هیچ صدور نهایی خودکاری انجام نمی‌شود',g.no);
-      return;
-    }
+    const queue=await input('queue');
+    requireThat(s.historyScanComplete===true,'ثبت نهایی ممنوع: سوابق توزیع از فهرست بررسی نشده است');
+    requireThat(Array.isArray(queue)&&queue.length===10&&queue.every(x=>top10Invoices.has(String(x.no))),
+      'ثبت نهایی فقط برای ده فاکتور منتخب مجاز است');
+    requireThat(!g.requiresReview&&g.receiver&&g.university&&g.lines.every(x=>/^[1-5]$/.test(String(x.provider_id))),
+      'اطلاعات فاکتور برای صدور نهایی تأیید نشده است');
+    requireThat(!receipts()[g.date+'|'+g.no]&&!s.history[g.date.slice(0,4)+'|'+g.no],
+      'فاکتور قبلاً ثبت شده یا در سوابق وجود دارد؛ صدور مجدد ممنوع است');
+    requireThat(current.length>0&&current.every(r=>{const x=s.alloc.find(a=>a.id===r.id);return x&&quantity(r.qty.value)===x.qty&&quantity(r.price.value)===x.price;}),
+      'تعداد یا قیمت پیش از ثبت نهایی تطابق ندارد');
     const btn=el('Btn_Final');
     // Limit the automatic response to the site's synchronous final-issue confirmation.
     const original=window.confirm;
@@ -503,7 +513,8 @@
     const q=await prepareEmbeddedQueue();
     const owner=crypto.randomUUID();
     localStorage.setItem(key+'.owner',owner);
-    save({owner,on:true,phase:isList()?'scan':'next',cursor:0,page:1,history:{},skipped:[],historyScanComplete:isList()});
+    requireThat(isList(),'برای ثبت خودکار امن، ابتدا فهرست توزیع را باز کن تا سوابق ثبت بررسی شوند');
+    save({owner,on:true,phase:'scan',cursor:0,page:1,history:{},skipped:[],historyScanComplete:false});
     log('صف',q.length,'فاکتور؛ '+(isList()?'جست‌وجوی سوابق شروع شد.':'فرم ثبت شناسایی شد؛ بررسی سوابق فهرست انجام نشده و صدور نهایی ممنوع است.'));
     return tick();
   }
