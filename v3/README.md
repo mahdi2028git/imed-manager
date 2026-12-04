@@ -1,9 +1,22 @@
-# IMED Manager v3 — بازسازی مستقل
+# IMED Manager v3 — داشبورد جدید
 
-- Vue 3 + Vite frontend; Cloudflare Worker JavaScript backend; D1 database.
-- Login required for all data routes. No public registration, no guest access, no default password.
-- PBKDF2-SHA256 with unique salt (310000 iterations), random opaque session token stored hashed in D1, 8-hour HttpOnly Secure SameSite=Strict cookie. Use HTTPS.
-- Set up a NEW D1 database and apply schema.sql. Provision the first admin out of band using a securely generated salt and PBKDF2 hash. Never commit passwords or real invoice data.
-- Configure wrangler.jsonc database_id; npm install; npm run build; deploy Worker with assets.
-- This is an initial authenticated scaffold, NOT production-ready: add rate limiting, CSRF/origin enforcement for mutations, audit logging, migration tooling, backups, user management, testing, and invoice import before deployment.
-- Existing Tampermonkey extension remains untouched. No real IMED registration or data migration has occurred.
+## نسخه Cloudflare
+- Worker: `imed-manager-v3`
+- URL: https://imed-manager-v3.mahdigithub28.workers.dev
+- D1: `imed-manager-v3-db` (مستقل از دیتابیس قدیمی)
+- سورس **منتشرشده**: `v3/worker.js`؛ فایل‌های `src/` نمونه اولیه Vue هستند و در استقرار فعلی استفاده نمی‌شوند.
+- برنچ تست: `feature/imed-manager-v2-auth`، بدون Merge به main.
+
+## ماژول‌های موجود
+ورود مدیر، داشبورد آماری، نمایش و جست‌وجوی فاکتورها، انبار مجازی، ردیف‌های تطبیق، گیرندگان، وضعیت ثبت/XML، گزارش عملیات، تنظیمات و خروجی CSV فاکتورها. تمامی APIهای داده فقط با نشست معتبر مدیر پاسخ می‌دهند.
+
+## محدودیت‌های مهم
+- هنوز حساب مدیر ساخته نشده؛ **رمز پیش‌فرض وجود ندارد** و ثبت‌نام عمومی بسته است.
+- هنوز اطلاعات واقعی به دیتابیس جدید منتقل نشده‌اند؛ جداول خالی‌اند.
+- واردکردن Excel/CSV، ویرایش، همگام‌سازی IMED، تولید عملیاتی XML، ثبت نهایی، آپلود پیوست و سیستم لاگ واقعی هنوز پیاده‌سازی نشده‌اند.
+- برای Production: ساخت امن مدیر، محدودیت تلاش ورود، تست امنیتی و عملیاتی، پشتیبان‌گیری، CSRF برای عملیات نوشتنی و تست end-to-end لازم است.
+- دیتابیس قدیمی حفظ شده؛ Pages و Worker قدیمی Cloudflare حذف شده‌اند.
+- اکستنشن قدیمی و داده‌های سپیدار دست‌نخورده‌اند.
+
+## استقرار
+Cloudflare Worker با سورس `v3/worker.js` و D1 binding با نام `DB`. برای انتشار از Git، برنچ تست و root `v3` را انتخاب کنید. تنظیمات قدیمی `wrangler.jsonc` باید قبل از استفاده با شناسه دیتابیس جدید همگام شوند. انتشار خودکار GitHub در این مرحله برقرار نشده است.
