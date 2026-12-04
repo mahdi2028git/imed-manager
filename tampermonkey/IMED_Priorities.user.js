@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         IMED Priorities — ثبت خودکار بر اساس اولویت‌ها
 // @namespace    https://github.com/mahdi2028git/imed-manager
-// @version      3.1.22
+// @version      3.1.23
 // @updateURL    https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Priorities.user.js
 // @downloadURL  https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Priorities.user.js
 // @match        https://register.imed.ir/SaleDistribution/Dist/*
@@ -68,6 +68,7 @@
   // Public manifest supplies ordering only; full invoice/receiver data must remain local.
   // Invoice dataset is bundled in this repository, separate from the priority manifest.
   // Read-only until receiver, live inventory and duplicate-registration checks pass.
+  const top10Invoices=new Set(['1228','1280','1257','1426','1279','1300','1236','1281','1229','1472']);
   const embeddedQueueURL='https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_453_embedded_queue.json';
   async function loadEmbeddedInvoices(){
     const response=await fetch(embeddedQueueURL,{cache:'no-store'});
@@ -125,11 +126,14 @@
         receiver:receiverName||null,university:universityName||null,requiresReview:reasons.length>0,reasons};
     });
     requireThat(q.length===453,'تعداد فاکتورها با PDF تطبیق ندارد');
-    await input('queue',q);
-    console.table(q.map(x=>({priority:x.priority_rank,invoice:x.no,date:x.date,
+    const selected=q.filter(g=>top10Invoices.has(String(g.no)));
+    requireThat(selected.length===10 && new Set(selected.map(g=>g.no)).size===10,'هر ۱۰ فاکتور در داده مرجع پیدا نشد');
+    selected.forEach((g,i)=>g.priority_rank=i+1);
+    await input('queue',selected);
+    console.table(selected.map(x=>({priority:x.priority_rank,invoice:x.no,date:x.date,
       lines:x.lines.length,status:x.reasons.join('؛ ')})));
-    log('۴۵۳ فاکتور به ترتیب PDF ذخیره شدند؛ موارد تأییدنشده ثبت نمی‌شوند.');
-    return q;
+    log('۱۰ فاکتور منتخب بارگذاری شدند؛ موارد تأییدنشده ثبت نمی‌شوند.');
+    return selected;
   }
   const priorityManifestURL='https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_453_priority_manifest.json';
   async function mergePriorityManifest(q) {
@@ -484,7 +488,7 @@
       old.phase='next';old.on=true;delete old.error;save(old);return tick();
     }
     if(old?.phase==='awaiting_issue_authorization') {
-      log('این سند منتظر بررسی و تأیید نهایی است؛ دوباره ارسال نمی‌شود.');
+      log('پیش‌نویس این فاکتور نیازمند بررسی است؛ برای جلوگیری از پاک‌شدن فرم، ادامه خودکار متوقف است.');
       return;
     }
     if(old?.phase==='issued') {
@@ -518,11 +522,11 @@
   window.addEventListener('error',event=>{const message=event.error?.stack||event.message||'خطای نامشخص';console.error('[IMED Priorities] uncaught:',message);const panel=document.getElementById('imed-priorities-status');if(panel)panel.textContent='خطای اجرا: '+String(message).slice(0,450);});
   window.addEventListener('unhandledrejection',event=>{const message=event.reason?.stack||event.reason?.message||String(event.reason);console.error('[IMED Priorities] rejection:',message);const panel=document.getElementById('imed-priorities-status');if(panel)panel.textContent='خطای Promise: '+String(message).slice(0,450);});
   const controls=document.createElement('div');controls.dir='rtl';
-  const status=document.createElement('div');status.id='imed-priorities-status';status.style.cssText='background:#fff;color:#222;padding:8px;border:1px solid #888;max-width:420px;white-space:normal;font:13px sans-serif';status.textContent='IMED Priorities 3.1.22 آماده است';
+  const status=document.createElement('div');status.id='imed-priorities-status';status.style.cssText='background:#fff;color:#222;padding:8px;border:1px solid #888;max-width:420px;white-space:normal;font:13px sans-serif';status.textContent='IMED Priorities 3.1.23 آماده است';
   controls.style.cssText='position:fixed;bottom:8px;left:8px;z-index:99999;display:flex;flex-direction:column;gap:5px;background:#fff;padding:6px;border:1px solid #777';
   controls.append(status);
   for(const [label,fn] of [['▶ شروع خودکار',start],['▤ نمایش ۴۵۳ فاکتور',previewPriorityQueue],['■ توقف',stop]]){
-    const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=async()=>{status.textContent='در حال اجرا: '+label;try{await fn();const state=session();status.textContent=state?.error?('خطا: '+state.error+' | '+String(state.errorStack||'').split('\n').slice(0,2).join(' ')):('مرحله: '+(state?.phase||'آماده')+' | بررسی‌شده: '+(state?.cursor||0)+'/453 | ردشده: '+(state?.skipped?.length||0)+' | رسید ثبت تأییدشده: '+Object.keys(receipts()).length);}catch(e){status.textContent='خطا: '+e.message+' | '+(e.stack||'').split('\n').slice(0,2).join(' ');console.error('[IMED Priorities]',e);}};controls.append(b);
+    const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=async()=>{status.textContent='در حال اجرا: '+label;try{await fn();const state=session();status.textContent=state?.error?('خطا: '+state.error+' | '+String(state.errorStack||'').split('\n').slice(0,2).join(' ')):('مرحله: '+(state?.phase||'آماده')+' | بررسی‌شده: '+(state?.cursor||0)+'/10 | ردشده: '+(state?.skipped?.length||0)+' | رسید ثبت تأییدشده: '+Object.keys(receipts()).length);}catch(e){status.textContent='خطا: '+e.message+' | '+(e.stack||'').split('\n').slice(0,2).join(' ');console.error('[IMED Priorities]',e);}};controls.append(b);
   }
   document.body.append(controls);
   status.textContent='IMED Priorities v3.1.22 | '+(isList()?'فهرست توزیع':location.pathname.toLowerCase()===form.toLowerCase()?'فرم ثبت توزیع':'صفحه دیگر: '+location.pathname);
