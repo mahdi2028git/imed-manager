@@ -1,51 +1,189 @@
-<!doctype html>
-<html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>داشبورد IMED Manager</title>
-<style>
-:root{font-family:Tahoma,Arial,sans-serif;color:#1c2b43;background:#f4f7fc}*{box-sizing:border-box}body{margin:0}header{background:#102d52;color:white;padding:22px max(18px,calc((100vw - 1200px)/2));display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}header a{color:#d7eaff}main{max-width:1200px;margin:auto;padding:22px}h1{font-size:23px;margin:0}h2{font-size:18px}p{line-height:1.9}.muted{color:#64748b;font-size:13px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));gap:13px}.card{background:white;border:1px solid #dfe7f1;border-radius:14px;padding:17px;box-shadow:0 2px 10px #142b4409}.metric{font-size:27px;font-weight:bold;color:#125b99;margin-top:8px}.upload{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}input,select,button{padding:10px;border:1px solid #c5d0df;border-radius:8px;max-width:100%;font:inherit}input[type=search]{width:100%}button{background:#125b99;color:white;cursor:pointer}button:disabled{opacity:.5}.controls{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.controls>*{flex:1;min-width:170px}.tablewrap{overflow:auto;max-height:560px;border:1px solid #dfe7f1;border-radius:10px}table{border-collapse:collapse;width:100%;font-size:12px;background:white}td,th{padding:9px;border-bottom:1px solid #e8edf5;white-space:nowrap;text-align:right}th{position:sticky;top:0;background:#eaf1fa;z-index:1}.pill{display:inline-block;background:#fff2d6;color:#805500;border-radius:30px;padding:5px 10px;font-size:12px}.warn{color:#a44920}.ok{color:#137149}.section{margin-top:24px}.bar{height:12px;background:#e8edf5;border-radius:8px;overflow:hidden}.bar>span{display:block;background:#1a75b9;height:100%}small{line-height:1.8}details{border:1px solid #dfe7f1;border-radius:12px;margin:9px 0;padding:13px;background:#fafcff}summary{cursor:pointer;line-height:1.9;font-weight:bold}summary span{font-weight:normal}.linked{border-right:3px solid #a6c6e8;padding:8px 13px;margin:8px 0;background:#f0f6ff}.tag{display:inline-block;background:#e8effb;border-radius:8px;padding:3px 8px;margin:3px;font-size:12px}.nested{margin-right:16px;border-right:2px solid #dbe5f1;padding-right:12px}
-</style></head><body>
-<header><div><h1>داشبورد مدیریت IMED</h1><div style="opacity:.8;margin-top:7px">سه منبع اولیه · وضعیت تطبیق IRC · جست‌وجو و کنترل داده</div></div><a href="data-import.html">صفحه ورود داده</a></header>
-<main><p class="pill">داده‌ها فقط در همین مرورگر خوانده می‌شوند؛ هیچ ثبت نهایی در IMED انجام نمی‌شود.</p>
-<div class="upload section">
-<div class="card"><strong>۱. انبار مجازی</strong><p class="muted">Excel / CSV</p><input type="file" id="stock" accept=".xlsx,.xls,.xlsm,.csv"><p id="stock-msg" class="muted">بارگذاری نشده</p></div>
-<div class="card"><strong>۲. فاکتورهای ورود انبار</strong><p class="muted">IMED completed final 2</p><input type="file" id="inbound" accept=".xlsx,.xls,.xlsm,.csv"><p id="inbound-msg" class="muted">بارگذاری نشده</p></div>
-<div class="card"><strong>۳. فروش سپیدار با IRC</strong><p class="muted">Excel / CSV</p><input type="file" id="sales" accept=".xlsx,.xls,.xlsm,.csv"><p id="sales-msg" class="muted">بارگذاری نشده</p></div>
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+<meta http-equiv="Pragma" content="no-cache" />
+<meta http-equiv="Expires" content="0" />
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22%3E%3Crect width=%2264%22 height=%2264%22 rx=%2216%22 fill=%22%232676d8%22/%3E%3Cpath d=%22M27 12h10v15h15v10H37v15H27V37H12V27h15z%22 fill=%22white%22/%3E%3C/svg%3E" />
+<title>سامانه توسعه سلامت میهن | نسخه ۰.۲۳</title>
+<link rel="stylesheet" href="assets/css/styles.css?v=0.23.0" />
+</head>
+<body>
+<div class="shell">
+<aside class="sidebar">
+  <div class="brand"><div class="brand-mark"><img class="brand-logo" src="https://toseesalamat.com/wp-content/uploads/2024/12/newlogo1-1536x283.webp" alt="لوگوی توسعه سلامت میهن" /></div><div><b>سامانه توسعه سلامت میهن</b><small>مدیریت اسناد و تطبیق IMED</small></div></div>
+  <nav class="nav">
+    <button class="active" data-view="dashboard"><span class="ico">▦</span>داشبورد</button>
+    <button data-view="import"><span class="ico">⇧</span>ورود اطلاعات</button>
+    <button data-view="distributions"><span class="ico">▤</span>اسناد توزیع</button>
+    <button data-view="sepidar"><span class="ico">▥</span>فاکتورهای سپیدار</button>
+    <button data-view="reconcile"><span class="ico">⇄</span>تطبیق و ردیابی</button>
+    <button data-view="allmatches"><span class="ico">▦</span>جدول تطبیق همه اسناد</button>
+    <button data-view="inventory"><span class="ico">▦</span>انبار مجازی IMED</button>
+    <button data-view="xml"><span class="ico">⌘</span>تولید XML</button>
+    <button data-view="formscript"><span class="ico">JS</span>اسکریپت ثبت IMED</button>
+    <button data-view="settings"><span class="ico">⚙</span>تنظیمات</button>
+  </nav>
+  <div class="side-note">Snapshot انبار از IMED دریافت می‌شود. اطلاعات و تطبیق‌ها روی همین مرورگر ذخیره می‌شوند؛ مرتب SQLite پشتیبان بگیر.</div>
+</aside>
+<main class="main">
+  <header class="topbar"><div><div class="eyebrow">سامانه کنترل اسناد، موجودی و فاکتورها</div><h1 id="pageTitle">داشبورد</h1></div><div class="top-actions"><span class="local-pill">نسخه ۰.۲۲</span><span class="local-pill">● پایگاه داده SQLite محلی</span><button class="btn" id="exportSqliteTop">دانلود SQLite</button></div></header>
+
+  <section class="view active" id="view-dashboard">
+    <div class="grid stats">
+      <div class="card stat"><div><div class="label">اسناد توزیع واردشده</div><div class="value" id="statDist">۰</div></div><div class="bubble">▤</div></div>
+      <div class="card stat"><div><div class="label">ردیف‌های سپیدار</div><div class="value" id="statSep">۰</div></div><div class="bubble">▥</div></div>
+      <div class="card stat"><div><div class="label">تطبیق کامل</div><div class="value" id="statFull">۰</div></div><div class="bubble">✓</div></div>
+      <div class="card stat"><div><div class="label">نیازمند بررسی</div><div class="value" id="statPending">۰</div></div><div class="bubble">!</div></div>
+    </div>
+    <div class="grid two">
+      <div class="card"><div class="section-head"><div><h2>آخرین اسناد توزیع</h2><p>نمای کلی از اسناد واردشده</p></div><button class="btn small" data-goto="distributions">مشاهده همه</button></div><div id="recentDistributions"></div></div>
+      <div class="card"><div class="section-head"><div><h2>وضعیت تطبیق</h2><p>تعداد اسنادی که سهم فاکتورهایشان با مقدار توزیع برابر شده است</p></div></div><div id="matchOverview"></div></div>
+    </div>
+    <div class="notice info">راهنما: برای شروع، فایل اکسل IMED و فایل جزئیات فاکتورهای سپیدار را از بخش «ورود اطلاعات» وارد کنید. سپس در «تطبیق و ردیابی» فاکتورهای تأمین‌کننده را به سند توزیع وصل کنید. مقدار یک سند می‌تواند از چند فاکتور با تاریخ و فی متفاوت تأمین شده باشد.</div>
+  </section>
+
+  <section class="view" id="view-import">
+    <div class="stepper"><span class="step active">۱. انتخاب فایل</span><span class="step">۲. تعیین ستون‌ها</span><span class="step">۳. بازبینی و ورود</span></div>
+    <div class="card">
+      <div class="section-head"><div><h2>ورود فایل اکسل یا CSV</h2><p>فایل‌ها در مرورگر پردازش می‌شوند و به سرور ارسال نمی‌شوند.</p></div></div>
+      <div class="form-grid" style="margin-bottom:14px">
+        <div class="field"><label>نوع اطلاعات</label><select id="importMode"><option value="imed">اسناد / ردیف‌های IMED</option><option value="sepidar">جزئیات فاکتورهای سپیدار</option></select></div>
+        <div class="field"><label>نام شیت (برای فایل اکسل)</label><select id="sheetSelect" disabled><option>ابتدا فایل را انتخاب کنید</option></select></div>
+        <div class="field"><label>ردیف عنوان ستون‌ها</label><input type="number" id="headerRow" min="1" value="1" /></div>
+      </div>
+      <div class="notice info" style="margin-bottom:12px"><b>ویرایش مپ قبلی</b><p>اگر فایل را قبلاً وارد کرده‌ای، می‌توانی ستون‌هایش را دوباره تنظیم کنی؛ فایل اصلی در پایگاه داده مرورگر نگهداری می‌شود و نیازی به آپلود مجدد نیست.</p><div class="actions"><select id="savedMappingMode"><option value="sepidar">فاکتورهای سپیدار</option><option value="imed">اسناد IMED</option></select><button class="btn" id="editSavedMapping">ویرایش ستون‌های ذخیره‌شده</button></div></div><div class="file-box"><b>فایل را انتخاب کنید</b><div class="smalltext">فرمت‌های XLSX، XLS و CSV پشتیبانی می‌شوند.</div><input type="file" id="fileInput" accept=".xlsx,.xls,.xlsm,.xlsb,.csv" /></div>
+      <div id="mappingArea" class="hidden" style="margin-top:20px">
+        <div class="section-head"><div><h2>تطبیق ستون‌های فایل</h2><p>ستون «مقدار اصلی» سپیدار را برای مقدار کالا انتخاب کنید، نه مقدار فرعی.</p></div><span id="sourceRows" class="tag neutral"></span></div>
+        <div id="mappingGrid" class="mapping"></div>
+        <div class="actions"><button class="btn primary" id="previewImport">اجرای مپینگ و نمایش نتیجه</button><button class="btn" id="cancelImport">لغو</button></div>
+      </div>
+      <div id="previewArea" class="hidden" style="margin-top:18px">
+        <div class="section-head"><div><h2>پیش‌نمایش</h2><p>چند ردیف اول را بررسی کنید؛ سپس ورود را تأیید کنید.</p></div><span id="previewCount" class="tag neutral"></span></div>
+        <div class="table-wrap" id="previewTable"></div>
+        <div class="actions"><button class="btn primary" id="confirmImport">ثبت نهایی اطلاعاتِ مپ‌شده</button><button class="btn" id="backMapping">بازگشت به تعیین ستون‌ها</button></div>
+      </div>
+    </div>
+    <div class="footer-note">نکته: اگر فایل چند ردیف عنوان یا سرستون ادغام‌شده دارد، «ردیف عنوان ستون‌ها» را تغییر دهید. قبل از تأیید، حتماً ستون تعداد و تاریخ را در پیش‌نمایش کنترل کنید.</div>
+  </section>
+
+  <section class="view" id="view-distributions">
+    <div class="card">
+      <div class="section-head"><div><h2>اسناد توزیع IMED</h2><p>اطلاعات اصلی هر ردیف توزیع و مقدار هدف برای تطبیق</p></div><div class="actions" style="margin:0"><input id="distSearch" placeholder="جست‌وجو شماره سند، کالا، IRC یا دریافت‌کننده" style="border:1px solid var(--line);border-radius:9px;padding:9px 11px;min-width:240px"/><button class="btn small" id="exportDist">خروجی CSV</button></div></div>
+      <div id="distTable"></div>
+    </div>
+  </section>
+
+  <section class="view" id="view-sepidar">
+    <div class="card">
+      <div class="section-head"><div><h2>جزئیات فاکتورهای سپیدار</h2><p>هر ردیف کالا از فاکتور با تاریخ، تعداد و فی خودش ذخیره می‌شود.</p></div><div class="actions" style="margin:0"><input id="sepSearch" placeholder="جست‌وجو شماره فاکتور، کالا یا IRC" style="border:1px solid var(--line);border-radius:9px;padding:9px 11px;min-width:220px"/><button class="btn small" id="exportSep">خروجی CSV</button><button class="btn small" id="deleteAllSepidar">حذف همه اطلاعات سپیدار</button></div></div>
+      <div id="sepTable"></div>
+    </div>
+  </section>
+
+  <section class="view" id="view-reconcile">
+    <div class="card" style="margin-bottom:16px">
+      <div class="section-head"><div><h2>تطبیق چندفاکتوری با سند توزیع</h2><p>یک سند توزیع می‌تواند از چند فاکتور تأمین شده باشد. جمع مقدار تخصیص‌یافته باید دقیقاً با مقدار توزیع برابر شود.</p></div><span class="tag neutral">بدون فرض برابری قیمت‌ها</span></div><div class="actions" style="margin:0 0 12px"><button class="btn primary" id="runAllAutoMatches">محاسبه خودکار تطبیق همه اسناد</button><button class="btn" data-goto="allmatches">نمایش جدول جامع</button></div>
+      <div class="field" style="max-width:520px"><label>انتخاب سند توزیع</label><select id="reconcileDoc"><option value="">انتخاب کنید</option></select></div>
+      <div id="docPanel" class="hidden" style="margin-top:15px">
+        <div class="card" style="background:#f8fbff;box-shadow:none">
+          <div class="doc-summary" id="docSummary"></div>
+          <div class="progress"><span id="qtyProgress" style="width:0%"></span></div>
+          <div class="smalltext" id="qtyProgressText" style="margin-top:7px"></div>
+        </div>
+        <div class="notice info">در این بخش، ردیف‌های سپیدار را بر اساس IRC، نام کالا یا شماره فاکتور پیدا کنید. می‌توانید فقط بخشی از تعداد یک ردیف فاکتور را به این سند تخصیص دهید. تاریخ و فی هر فاکتور مستقل باقی می‌ماند.</div>
+        <div class="candidate-tools">
+          <div class="field"><label>شماره فاکتورهای مدنظر (اختیاری، با ویرگول جدا کنید)</label><input id="invoiceFilter" placeholder="مثلاً 451, 467, 529, 542" /></div>
+          <div class="field"><label>تطبیق کالا</label><select id="productMatch"><option value="auto">جست‌وجوی چندمعیاره + وجه افتراق فارسی (پیشنهادی)</option><option value="irc">IRC دقیق</option><option value="name">نام کالا و شباهت متنی</option><option value="all">همه ردیف‌ها (بدون محدودیت کالا)</option></select></div>
+          <button class="btn primary" id="findCandidates">جست‌وجوی فاکتورها</button>
+          <button class="btn" id="autoMatchDoc">تطبیق خودکار پیشنهادی</button>
+        </div>
+        <div id="candidateResults" style="margin-top:14px"></div>
+        <div style="margin-top:20px"><div class="section-head"><div><h2>فاکتورهای تخصیص‌یافته به این سند</h2><p>تاریخ، شماره، مقدار تخصیص‌یافته و فی مستقل هر فاکتور</p></div><button class="btn small" id="exportAudit">خروجی گزارش این سند</button></div><div id="allocTable"></div></div>
+        <div id="reconcileStatus" style="margin-top:12px"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="view" id="view-allmatches">
+    <div class="card">
+      <div class="section-head"><div><h2>جدول جامع تطبیق خودکار همه اسناد</h2><p>تطبیق آزمایشی همه اسناد با ظرفیت آزاد فاکتورهای سپیدار؛ این گزارش تخصیص‌های قبلی را تغییر نمی‌دهد.</p></div><div class="actions" style="margin:0"><button class="btn primary" id="runAllAutoMatches2">شروع محاسبه تطبیق</button><button class="btn" id="exportAllAutoMatches" disabled>ساخت XML کلیه فاکتورها</button></div></div>
+      <div id="allMatchStats" class="notice info">برای ساخت جدول، روی «محاسبه خودکار تطبیق همه اسناد» کلیک کن.</div>
+      <div class="actions" style="margin:10px 0"><button class="btn primary" id="sendSelectedMatchedDocToImed" disabled>ارسال یک سند انتخابی به IMED</button><span id="allMatchSelectionStatus" class="smalltext">برای آزمایش، فقط یک سند را انتخاب کن.</span></div>
+      <div id="allMatchPagination" class="actions" style="justify-content:flex-end;margin:10px 0"></div>
+      <div id="allMatchTable"><div class="empty">هنوز گزارشی ساخته نشده است.</div></div>
+      <div class="card" style="margin-top:18px;box-shadow:none;background:#fbfcfe">
+        <div class="section-head"><div><h2>فهرست یکپارچه موارد پیدا نشده و نیازمند بررسی</h2><p>تمام اسناد ناقص یا بدون تطبیق در یک فهرست؛ این بخش چیزی را خودکار ثبت یا حذف نمی‌کند.</p></div><div class="actions" style="margin:0"><input id="unmatchedSearch" placeholder="جست‌وجوی شماره سند، کالا، IRC یا دریافت‌کننده" style="border:1px solid var(--line);border-radius:9px;padding:9px 11px;min-width:230px"/><button class="btn small" id="exportUnmatched" disabled>خروجی موارد بررسی</button></div></div>
+        <div id="unmatchedStats" class="smalltext">پس از محاسبه تطبیق، موارد ناقص و بدون تطبیق اینجا نمایش داده می‌شوند.</div>
+        <div id="unmatchedTable"><div class="empty">هنوز گزارشی ساخته نشده است.</div></div>
+      </div>
+    </div>
+  </section>
+  <section class="view" id="view-inventory">
+    <div class="card" style="margin-bottom:16px">
+      <div class="section-head"><div><h2>همگام‌سازی انبار مجازی از خود IMED</h2><p>موجودی از صفحه‌ی ورودشده‌ی IMED گرفته می‌شود؛ فایل دستی سپیدار منبع موجودی نیست.</p></div><span class="tag warn" id="inventorySyncBadge">هنوز همگام‌سازی نشده</span></div>
+      <div class="notice info">۱) در یک تب دیگر وارد IMED شو و صفحه‌ی «انبار مجازی» یا فهرست موجودی مجازی را باز کن. ۲) فایل انبار مجازی را از IMED دانلود کن و با دکمهٔ «آپلود فایل انبار مجازی IMED» همین‌جا انتخاب کن. فایل‌های Excel، CSV و JSON پشتیبانی می‌شوند. هر بار برای دیدن موجودی تازه، این فرایند را تکرار کن. به‌دلیل محدودیت امنیتی مرورگر، صفحه‌ی محلی نمی‌تواند بی‌اجازه و مستقیم اطلاعات نشست IMED را بخواند.</div>
+      <div class="actions"><button class="btn primary" id="downloadInventoryBridge">دانلود اسکریپت دریافت موجودی IMED</button><button class="btn" id="copyInventoryBridge">کپی اسکریپت</button><label class="btn primary">آپلود فایل انبار مجازی IMED<input type="file" id="inventorySnapshotInput" accept=".xlsx,.xls,.xlsm,.csv,.json,application/json" hidden></label><label class="checkrow smalltext"><input type="checkbox" id="mergeInventorySnapshots"> ادغام صفحه با Snapshot قبلی</label><button class="btn" id="exportInventoryCSV">خروجی موجودی CSV</button></div>
+      <div class="field" style="margin-top:14px"><label>اسکریپت همگام‌سازی (در Console صفحه انبار مجازی IMED اجرا شود)</label><textarea class="codebox" id="inventoryBridgeCode" readonly></textarea></div>
+      <div class="smalltext" id="inventorySyncInfo" style="margin-top:10px">پس از دریافت Snapshot، زمان، آدرس صفحه‌ی منبع و تعداد ردیف‌ها در اینجا نشان داده می‌شود. اگر جدول چند صفحه دارد، ابتدا در IMED همه صفحات را نمایش بده یا از هر صفحه Snapshot جدا بگیر.</div>
+    </div>
+    <div class="card">
+      <div class="section-head"><div><h2>موجودی مجازی دریافت‌شده</h2><p>موجودی باقیمانده بر اساس آخرین اطلاعاتی که از IMED گرفته‌ای.</p></div><input id="inventorySearch" placeholder="جست‌وجو IRC، InventoryID یا کالا" style="border:1px solid var(--line);border-radius:9px;padding:9px 11px;min-width:240px"/></div>
+      <div class="kpi-row" style="margin-bottom:14px"><div class="kpi"><small>ردیف‌های موجودی</small><b id="invRows">۰</b></div><div class="kpi"><small>تعداد کل باقیمانده (جمع ردیف‌ها)</small><b id="invQty">۰</b></div><div class="kpi"><small>IRC یکتا</small><b id="invIRC">۰</b></div><div class="kpi"><small>آخرین دریافت</small><b id="invWhen" style="font-size:13px">—</b></div></div>
+      <div id="inventoryTable"></div>
+    </div>
+  </section>
+
+  <section class="view" id="view-xml">
+    <div class="card">
+      <div class="section-head"><div><h2>تولید فایل XML برای IMED</h2><p>ساختار خروجی بر اساس فایل‌های قبلی: QuotaList و رکوردهای Quota</p></div><span class="tag neutral">خروجی فقط برای ردیف‌های کامل</span></div>
+      <div class="notice warn">قبل از ساخت XML، Snapshot تازه‌ی انبار مجازی را از IMED بگیر. در خروجی XML فیلدهای الزامی طبق اعتبارسنجی کنترل می‌شوند؛ اسکریپت پرکردن فرم IMED، InventoryID و فیلدهای گیرنده را خالی می‌گذارد.</div>
+      <div class="form-grid">
+        <div class="field"><label>سند توزیع</label><select id="xmlDocSelect"><option value="">انتخاب سند</option></select></div>
+        <div class="field"><label>کد نوع توزیع (TypeID)</label><input id="xmlTypeId" type="number" min="1" placeholder="مثلاً 2 برای مرکز درمانی"/></div>
+        <div class="field"><label>کد دریافت‌کننده (ReceiverCode)</label><input id="xmlReceiverCode" class="mono-input" placeholder="کد دریافت‌کننده در IMED"/></div>
+      </div>
+      <div class="actions"><button class="btn" id="saveXmlHeader">ذخیره مشخصات گیرنده</button><button class="btn" id="resolveInventoryIds">پیشنهاد InventoryID از Snapshot</button><button class="btn primary" id="buildXml">اعتبارسنجی و نمایش XML</button></div>
+      <div id="xmlHeaderHint" class="smalltext" style="margin-top:8px"></div>
+      <div id="xmlRecordsTable" style="margin-top:18px"></div>
+      <div id="xmlValidation" style="margin-top:12px"></div>
+      <div id="xmlOutputPanel" style="display:none;margin-top:16px"><div class="section-head"><h3>XML آماده کپی در IMED</h3><button class="btn primary" id="copyXml">کپی XML</button></div><textarea id="xmlOutput" class="mono-input" dir="ltr" spellcheck="false" style="width:100%;min-height:280px;font-family:monospace;white-space:pre;direction:ltr"></textarea></div>
+      <div class="footer-note">برای هر تخصیص، InvoiceNo، InvoiceDate، Count و RialPrice از فاکتور فروش سپیدار می‌آید. InventoryID از موجودی زنده‌ی IMED انتخاب می‌شود؛ TypeID و ReceiverCode باید با مشخصات دریافت‌کننده در IMED تطبیق داده شوند.</div>
+    </div>
+  </section>
+
+  <section class="view" id="view-formscript">
+    <div class="card">
+      <div class="section-head"><div><h2>اسکریپت JavaScript برای تکمیل فرم IMED</h2><p>اسکریپت از تخصیص‌های ذخیره‌شده و پیشنهادهای محاسبه‌شده همین سند ساخته می‌شود؛ برای ساخت آن به XML نیازی نیست.</p></div></div>
+      <div class="notice info">برای ساخت اسکریپت، پیشنهادهای جدول تطبیق و تخصیص‌های قبلی استفاده می‌شوند. می‌توانی یک سند را جداگانه آماده کنی یا یک اسکریپت دسته‌ای برای همه اسناد بسازی. به‌دلیل محدودیت امنیتی مرورگر، اجرای کد در دامنه IMED باید با تأیید خودت انجام شود.</div>
+      <div class="form-grid"><div class="field"><label for="scriptDocSearch">جست‌وجوی فاکتورهای تطبیق‌شده سپیدار</label><input id="scriptDocSearch" type="search" autocomplete="off" placeholder="شماره فاکتور، تاریخ، مشتری، نام کالا یا IRC…" style="width:100%"/><div id="scriptDocSearchResults" style="margin-top:10px"></div><select id="scriptDocSelect" hidden aria-hidden="true"><option value="">انتخاب سند</option></select></div><div class="field"><label>وضعیت داده آماده</label><div id="scriptReadyStatus" class="tag neutral">فاکتورهای تطبیق‌شده را از فهرست انتخاب کن</div></div></div>
+      <div class="actions"><button class="btn primary" id="sendToImed">ثبت سند انتخاب‌شده در IMED</button><button class="btn" id="bulkRegisterAll">ثبت سند همه فاکتورها در IMED (اسکریپت دسته‌ای)</button><a class="btn" href="https://register.imed.ir/SaleDistribution/Dist/Dist_QuotaDistribution.aspx" target="_blank" rel="noopener">بازکردن مستقیم صفحه ثبت سند</a><button class="btn" id="downloadFormScript">دانلود اسکریپت همین سند</button><button class="btn" id="copyFormScript">کپی کد اسکریپت</button></div>
+      <div class="notice info">با زدن دکمه، صفحه ثبت سند IMED در تب جدید باز و اسکریپت کپی می‌شود. در تب IMED فقط یک‌بار کد را در Console جای‌گذاری و اجرا کن؛ سپس پنل کمکی مرحله‌به‌مرحله فرم را پر می‌کند. بعد از افزودن ردیف‌ها، اسکریپت را دوباره اجرا کن تا تعدادها تکمیل شوند. مرورگر اجازه نمی‌دهد یک سایت، کد را بدون افزونه یا تأیید کاربر در تبِ دامنه دیگری اجرا کند.</div>
+      <div class="field" style="margin-top:14px"><label>پیش‌نمایش کد JavaScript</label><textarea class="codebox" id="formScriptCode" readonly placeholder="پس از انتخاب سند و آماده بودن اطلاعات تخصیص‌ها، کد اینجا نمایش داده می‌شود."></textarea></div>
+      <div class="notice warn">اسکریپت دسته‌ای، اسناد را برای انتخاب و تکمیل یک‌به‌یک آماده می‌کند؛ به‌دلیل ساختار چندمرحله‌ای فرم IMED، ثبت نهایی هر سند باید پس از کنترل اطلاعات توسط خودت انجام شود. هیچ سندی بدون تأیید تو ارسال نمی‌شود.</div>
+    </div>
+  </section>
+
+  <section class="view" id="view-settings">
+    <div class="card">
+      <div class="section-head"><div><h2>تنظیمات و پشتیبان‌گیری</h2><p>اطلاعات در پایگاه داده SQLite نگهداری می‌شود و برای انتقال یا پشتیبان‌گیری می‌توانید فایل .sqlite بگیرید.</p></div></div>
+      <div class="notice warn">برنامه برای خواندن انبار مجازی از اسکریپتی استفاده می‌کند که در صفحه‌ی ورودشده‌ی IMED اجرا می‌شود و Snapshot را به JSON تبدیل می‌کند. اسکریپت تکمیل فرم نیز فقط فیلدها را پر می‌کند و ثبت نهایی همچنان با تأیید دستی شماست.</div>
+      <div class="actions"><button class="btn primary" id="exportSqlite">دانلود پایگاه داده SQLite (.sqlite)</button><label class="btn">بازکردن / بازیابی فایل SQLite<input type="file" id="restoreSqliteInput" accept=".sqlite,.db,.sqlite3,application/vnd.sqlite3" hidden></label><button class="btn" id="exportBackup2">خروجی پشتیبان JSON</button><label class="btn">بازیابی پشتیبان JSON<input type="file" id="restoreInput" accept=".json,application/json" hidden></label><button class="btn danger" id="clearAll">پاک‌کردن همه داده‌ها</button></div>
+      <div class="card" style="margin-top:16px">
+        <div class="section-head"><div><h2>همگام‌سازی و پشتیبان‌گیری</h2><p>اطلاعات به‌صورت محلی ذخیره می‌شود و در صورت فعال بودن همگام‌سازی، نسخه پشتیبان ابری نیز به‌روز می‌شود.</p></div><span class="tag neutral">ذخیره امن</span></div>
+        <div class="field"><label>کد اتصال خصوصی</label><input id="cloudApiKey" type="password" autocomplete="off" placeholder="کد اتصال را وارد کنید" /></div>
+        <div class="actions"><button class="btn primary" id="cloudConnect">فعال‌سازی همگام‌سازی</button><button class="btn" id="cloudUploadLocal">پشتیبان‌گیری اکنون</button><button class="btn" id="cloudDownload">بازیابی نسخه پشتیبان</button><button class="btn" id="cloudDisconnect">حالت آفلاین</button></div>
+        <div class="notice info" id="cloudSyncStatus" style="margin-top:12px">حالت آفلاین فعال است؛ اطلاعات روی همین دستگاه ذخیره می‌شوند.</div>
+        <div class="smalltext">کد اتصال فقط در همین مرورگر نگهداری می‌شود و داخل فایل‌های عمومی برنامه قرار نمی‌گیرد. برای شروع، «فعال‌سازی همگام‌سازی» را انتخاب کن؛ برنامه پیش از جایگزینی اطلاعات، تعداد رکوردها را نشان می‌دهد.</div>
+      </div>
+      <div class="notice info" style="margin-top:16px">ذخیره محلی SQLite همچنان به‌عنوان نسخه پشتیبان فعال است؛ برای خروجی مستقل، دکمه «دانلود پایگاه داده SQLite» را بزنید.</div><div class="footer-note">نسخه ۰.۲۳ — همگام‌سازی امن و ذخیره محلی پشتیبان.</div>
+    </div>
+  </section>
+</main>
 </div>
-<section class="section"><h2>نمای کلی منابع</h2><div class="grid">
-<div class="card">منابع بارگذاری‌شده<div class="metric" id="files">۰ / ۳</div></div>
-<div class="card">ردیف انبار مجازی<div class="metric" id="stockCount">—</div></div>
-<div class="card">ردیف ورود انبار<div class="metric" id="inboundCount">—</div></div>
-<div class="card">ردیف فروش سپیدار<div class="metric" id="salesCount">—</div></div>
-<div class="card">فروش با IRC<div class="metric" id="withIRC">—</div></div>
-<div class="card">فروش بدون IRC<div class="metric" id="withoutIRC">—</div></div>
-</div></section>
-<section class="section card"><h2>پوشش IRC در فروش سپیدار</h2><div class="bar"><span id="coverage" style="width:0%"></span></div><p id="coverageText" class="muted">پس از بارگذاری فایل فروش محاسبه می‌شود.</p><p class="warn">وجود IRC در ستون به معنی تطبیق قطعی نیست؛ IRCهای پیشنهادی قبل از ثبت در سامانه باید کنترل شوند.</p></section>
-<section class="section card"><h2>جست‌وجوی سراسری در ردیف‌ها</h2><div class="controls"><select id="dataset"><option value="sales">فروش سپیدار</option><option value="stock">انبار مجازی</option><option value="inbound">ورود انبار</option></select><select id="sheet"></select><input id="query" type="search" placeholder="IRC، نام کالا، مدل، شماره فاکتور، مشتری…"><select id="ircFilter" aria-label="فیلتر IRC"><option value="all">همه ردیف‌ها</option><option value="filled">IRC دارای مقدار</option><option value="empty">IRC خالی</option></select><select id="rowSort"><option value="original">ترتیب فایل</option><option value="dateDesc">تاریخ جدیدتر</option><option value="dateAsc">تاریخ قدیمی‌تر</option><option value="qtyDesc">تعداد بیشتر</option></select></div><p class="muted" id="result">برای شروع یک فایل انتخاب کنید.</p><div class="tablewrap" id="table"></div><div class="controls" style="margin-top:12px"><button id="prev" type="button">صفحه قبل</button><span id="pageInfo" class="muted" style="text-align:center">—</span><button id="next" type="button">صفحه بعد</button></div></section>
-<section class="section card" id="documents"><h2>مرورگر ارتباطی فاکتورهای فروش و انبار</h2><p class="muted">هر کارت یک سند فروش است؛ بازکردن کارت، ردیف‌های فروش و نامزدهای انبار مجازی و ورود انبار را نمایش می‌دهد. ارتباط‌ها پیشنهادی هستند و از IRC و تاریخ به دست می‌آیند، نه تأیید تخصیص.</p><div class="grid" id="documentStats"><div class="card">برای نمایش اسناد، فایل فروش را بارگذاری کنید.</div></div><div class="controls" style="margin:15px 0"><input type="search" id="docQuery" placeholder="شماره سند، مشتری، IRC، کالا…"><select id="docSort"><option value="impact">اولویت: اثر تعدادی بر انبار</option><option value="dateDesc">تاریخ فروش: جدیدترین</option><option value="dateAsc">تاریخ فروش: قدیمی‌ترین</option><option value="lines">تعداد اقلام: بیشتر</option><option value="number">شماره فاکتور</option></select><select id="docPageSize"><option value="10">۱۰ سند در صفحه</option><option value="25">۲۵ سند در صفحه</option><option value="50">۵۰ سند در صفحه</option></select></div><div id="docList"></div><div class="controls" style="margin-top:12px"><button id="docPrev">صفحه قبل</button><span id="docPageInfo" class="muted" style="text-align:center">—</span><button id="docNext">صفحه بعد</button></div></section>
-<section class="section card"><h2>کنترل کیفیت داده</h2><p id="quality" class="muted">پس از بارگذاری فروش و انبار مجازی، وضعیت IRCهای موجود در هر دو منبع نمایش داده می‌شود.</p><small class="muted">این بررسی فقط وجود IRC را مقایسه می‌کند؛ مدل، سایز، نوع تأمین‌کننده، موجودی زنده و صحت فاکتور نیازمند اعتبارسنجی جداگانه هستند. هیچ فایل خصوصی به GitHub ارسال نمی‌شود.</small></section>
-</main><script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script><script>
-const $=id=>document.getElementById(id),data={};let visible=[],heads=[],page=0;const PAGE_SIZE=100;
-const fmt=n=>Number(n).toLocaleString('fa-IR');
-const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;','\'':'&#39;'}[c]));
-const nonempty=r=>r.some(v=>String(v??'').trim()!=='');
-function chosen(){const o=data[$('dataset').value];return o?.sheets[Number($('sheet').value)||0]||[]}
-function renderSheets(){const o=data[$('dataset').value];$('sheet').innerHTML=(o?.names||[]).map((n,i)=>'<option value="'+i+'">'+esc(n)+'</option>').join('');render()}
-function render(reset=false){if(reset)page=0;const rows=chosen();heads=rows[0]||[];const q=$('query').value.trim().toLocaleLowerCase();const sort=$('rowSort').value;const ix=headerIndex(heads,/^IRC$/i);const filter=$('ircFilter').value;visible=rows.slice(1).filter(nonempty).filter(r=>(!q||r.some(v=>String(v??'').toLocaleLowerCase().includes(q)))&&(filter==='all'||(filter==='filled'?ix>=0&&String(r[ix]??'').trim()!=='':ix<0||String(r[ix]??'').trim()==='')));if(sort!=='original'){const dateIx=headerIndex(heads,/تاریخ|date/i),qtyIx=headerIndex(heads,/تعداد|quantity|count|qty/i);visible.sort((a,b)=>sort.startsWith('date')?(sort==='dateAsc'?1:-1)*String(a[dateIx]??'').localeCompare(String(b[dateIx]??''),'fa',{numeric:true}):num(b[qtyIx])-num(a[qtyIx]))}const pages=Math.max(1,Math.ceil(visible.length/PAGE_SIZE));page=Math.max(0,Math.min(page,pages-1));$('result').textContent=fmt(visible.length)+' ردیف پیدا شد.';$('export').disabled=!rows.length;$('prev').disabled=page===0;$('next').disabled=page>=pages-1;$('pageInfo').textContent='صفحه '+fmt(page+1)+' از '+fmt(pages);$('table').innerHTML=rows.length?'<table><thead><tr>'+heads.map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+visible.slice(page*PAGE_SIZE,(page+1)*PAGE_SIZE).map(r=>'<tr>'+heads.map((_,i)=>'<td>'+esc(r[i])+'</td>').join('')+'</tr>').join('')+'</tbody></table>':''}
-
-function allRows(key){const o=data[key];return o?o.sheets.flatMap(s=>s.slice(1).filter(nonempty)):[]}
-function num(v){const n=Number(String(v??'').replace(/[۰-۹]/g,c=>String('۰۱۲۳۴۵۶۷۸۹'.indexOf(c))).replace(/[٠-٩]/g,c=>String('٠١٢٣٤٥٦٧٨٩'.indexOf(c))).replace(/,/g,''));return Number.isFinite(n)?n:0}
-function headerIndex(h,rx){return h.findIndex(v=>rx.test(String(v).replace(/\s/g,'')))}
-function update(){const sr=allRows('sales');$('files').textContent=fmt(Object.keys(data).length)+' / ۳';for(const k of ['stock','inbound','sales'])$(k+'Count').textContent=data[k]?fmt(allRows(k).length):'—';
-const sales=data.sales;if(sales){let withN=0,withoutN=0;for(const sheet of sales.sheets){const ix=headerIndex(sheet[0]||[],/^IRC$/i);for(const row of sheet.slice(1).filter(nonempty)){if(ix>=0&&String(row[ix]??'').trim())withN++;else withoutN++}}$('withIRC').textContent=fmt(withN);$('withoutIRC').textContent=fmt(withoutN);const pct=sr.length?100*withN/sr.length:0;$('coverage').style.width=pct+'%';$('coverageText').textContent=pct.toFixed(1)+'٪ از ردیف‌های فروش دارای مقدار IRC هستند.'}
-if(sales&&data.stock){const codes=new Set();for(const sheet of data.stock.sheets){const ix=headerIndex(sheet[0]||[],/IRC/i);if(ix>=0)for(const r of sheet.slice(1))if(r[ix])codes.add(String(r[ix]).trim())}let match=0,miss=0;for(const sheet of sales.sheets){const ix=headerIndex(sheet[0]||[],/^IRC$/i);if(ix>=0)for(const r of sheet.slice(1).filter(nonempty)){const code=String(r[ix]??'').trim();if(code){if(codes.has(code))match++;else miss++}}}$('quality').textContent='IRCهای فروش موجود در فهرست انبار مجازی: '+fmt(match)+' ردیف؛ IRCهای فروش پیدا نشده در فهرست انبار: '+fmt(miss)+' ردیف. این کنترل، صحت تطبیق کالا را اثبات نمی‌کند.'}}
-for(const k of ['stock','inbound','sales'])$(k).addEventListener('change',async e=>{const f=e.target.files[0];if(!f)return;try{if(!window.XLSX)throw Error('کتابخانه خواندن Excel بارگیری نشد');const wb=XLSX.read(await f.arrayBuffer(),{type:'array',raw:false});data[k]={names:wb.SheetNames,sheets:wb.SheetNames.map(n=>XLSX.utils.sheet_to_json(wb.Sheets[n],{header:1,defval:''}))};$(k+'-msg').textContent=f.name+' · '+fmt(wb.SheetNames.length)+' شیت';$('dataset').value=k;renderSheets();update();buildDocs()}catch(err){$(k+'-msg').textContent='خطا: '+err.message}});
-$('rowSort').onchange=()=>render(true);$('dataset').onchange=()=>{renderSheets();$('ircFilter').value='all'};$('sheet').onchange=()=>render(true);$('query').oninput=()=>render(true);$('ircFilter').onchange=()=>render(true);$('prev').onclick=()=>{page--;render()};$('next').onclick=()=>{page++;render()};
-
-const aliases={invoice:/شماره.*(فاکتور|سند)|(?:invoice|factor|document).*?(?:no|number)|^(?:شماره|فاکتور)$/i,period:/سال.*مالی|دوره.*مالی|financial.*(?:year|period)/i,date:/تاریخ.*(?:فاکتور|سند|فروش)?|date/i,irc:/^irc$|کد.*irc/i,qty:/تعداد|quantity|count|qty/i,item:/نام.*کالا|شرح.*کالا|نام.*محصول|شرح.*محصول|product|item|description|کالا/i,customer:/مشتری|خریدار|گیرنده|receiver|customer/i,inventory:/کد.*انبار.*مجازی|inventory.?id|کد.*انبار/i,entryDate:/تاریخ.*ورود|تاریخ.*رسید|entry.*date|inbound.*date/i};
-function records(key){const o=data[key];if(!o)return[];return o.sheets.flatMap((sheet,si)=>{const head=sheet[0]||[];const indices=Object.fromEntries(Object.entries(aliases).map(([k,re])=>[k,headerIndex(head,re)]));return sheet.slice(1).filter(nonempty).map((cells,i)=>({cells,indices,head,source:o.names[si],row:i+2,get(k){const ix=indices[k];return ix<0?'':String(cells[ix]??'').trim()}}))})}
-function normalizedDate(s){return String(s??'').replace(/[۰-۹]/g,c=>String('۰۱۲۳۴۵۶۷۸۹'.indexOf(c))).replace(/[٠-٩]/g,c=>String('٠١٢٣٤٥٦٧٨٩'.indexOf(c))).replace(/[^0-9]/g,'').slice(0,8)}
-let docs=[],docPage=0;
-function buildDocs(){const map=new Map();for(const r of records('sales')){const number=r.get('invoice');const period=r.get('period');const date=r.get('date');const key=[period,number,date].join('|');const id=number?key:'row:'+r.source+':'+r.row;let d=map.get(id);if(!d){d={id,number:number||'نامشخص',period,date,customer:r.get('customer'),rows:[],impact:0};map.set(id,d)}d.rows.push(r);d.impact+=Math.max(0,num(r.get('qty')))}docs=[...map.values()];renderDocs(true)}
-function renderDocs(reset=false){if(reset)docPage=0;const q=$('docQuery').value.trim().toLowerCase();const sort=$('docSort').value;const found=docs.filter(d=>!q||[d.number,d.period,d.date,d.customer,...d.rows.flatMap(r=>[r.get('irc'),r.get('item')])].some(x=>String(x).toLowerCase().includes(q)));found.sort((a,b)=>sort==='impact'?b.impact-a.impact||b.rows.length-a.rows.length:sort==='lines'?b.rows.length-a.rows.length:sort==='number'?a.number.localeCompare(b.number,'fa',{numeric:true}):(sort==='dateAsc'?1:-1)*normalizedDate(a.date).localeCompare(normalizedDate(b.date)));const size=Number($('docPageSize').value);const total=Math.max(1,Math.ceil(found.length/size));docPage=Math.min(Math.max(0,docPage),total-1);$('docPageInfo').textContent=fmt(found.length)+' فاکتور · صفحه '+fmt(docPage+1)+' از '+fmt(total);$('docPrev').disabled=docPage===0;$('docNext').disabled=docPage>=total-1;const totalImpact=docs.reduce((n,d)=>n+d.impact,0);$('documentStats').innerHTML='<div class="card">فاکتورهای فروش<div class="metric">'+fmt(docs.length)+'</div></div><div class="card">مجموع تعداد فروش گزارش‌شده<div class="metric">'+fmt(totalImpact)+'</div></div><div class="card">فاکتورهای فاقد شماره<div class="metric">'+fmt(docs.filter(d=>d.number==='نامشخص').length)+'</div></div>';const stock=records('stock'),inbound=records('inbound');const stockByIRC=new Map(),inByIRC=new Map();for(const [rows,map] of [[stock,stockByIRC],[inbound,inByIRC]])for(const r of rows){const k=r.get('irc');if(k){if(!map.has(k))map.set(k,[]);map.get(k).push(r)}}$('docList').innerHTML=found.slice(docPage*size,(docPage+1)*size).map(d=>'<details><summary>فاکتور '+esc(d.number)+' <span class="tag">تاریخ: '+esc(d.date||'نامشخص')+'</span><span class="tag">مشتری: '+esc(d.customer||'نامشخص')+'</span><span class="tag">اقلام: '+fmt(d.rows.length)+'</span><span class="tag">اثر تعدادی: '+fmt(d.impact)+'</span></summary><div class="nested">'+d.rows.map(r=>{const irc=r.get('irc'),st=(stockByIRC.get(irc)||[]).filter(x=>irc),ins=(inByIRC.get(irc)||[]).filter(x=>irc);const candidates=st.filter(x=>!d.date||!x.get('entryDate')||normalizedDate(x.get('entryDate'))<=normalizedDate(d.date));const detail=x=>'<div class="linked"><span class="tag">کد انبار: '+esc(x.get('inventory')||'نامشخص')+'</span><span class="tag">تاریخ ورود: '+esc(x.get('entryDate')||x.get('date')||'نامشخص')+'</span><span class="tag">تعداد: '+esc(x.get('qty')||'نامشخص')+'</span><span class="tag">منبع: '+esc(x.source)+' / ردیف '+fmt(x.row)+'</span><div>'+esc(x.get('item'))+'</div></div>';return '<details><summary>'+esc(r.get('item')||'کالای بدون شرح')+' <span class="tag">IRC: '+esc(irc||'ندارد')+'</span><span class="tag">تعداد فروش: '+esc(r.get('qty')||'نامشخص')+'</span></summary><div class="nested"><p class="muted">ردیف فروش: '+esc(r.source)+' / '+fmt(r.row)+'</p><strong>کدهای انبار مجازی پیشنهادی ('+fmt(candidates.length)+')</strong>'+(candidates.length?candidates.slice(0,30).map(detail).join(''):'<p class="warn">نامزد معتبر از نظر IRC و تاریخ پیدا نشد؛ نبود تاریخ ورود نیز نیازمند بررسی است.</p>')+'<strong>ردیف‌های ورود انبار با IRC مشابه ('+fmt(ins.length)+')</strong>'+(ins.length?ins.slice(0,30).map(detail).join(''):'<p class="muted">ردیف ورود انبار متناظر از طریق IRC پیدا نشد.</p>')+'<p class="warn">تخصیص قطعی نیست؛ مانده زنده، تعداد قابل مصرف، نوع تأمین‌کننده و ارتباط سند ورود باید جداگانه بررسی شوند.</p></div></details>'}).join('')+'</div></details>').join('')||'<p class="muted">سندی مطابق جست‌وجو پیدا نشد.</p>'}
-$('docQuery').oninput=()=>renderDocs(true);$('docSort').onchange=()=>renderDocs(true);$('docPageSize').onchange=()=>renderDocs(true);$('docPrev').onclick=()=>{docPage--;renderDocs()};$('docNext').onclick=()=>{docPage++;renderDocs()};
-
-</script></body></html>
+<div class="toast" id="toast"></div>
+<script src="assets/js/app.js?v=0.30.1"></script>
+</body>
+</html>
