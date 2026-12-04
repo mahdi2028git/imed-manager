@@ -19,4 +19,4 @@
 - اکستنشن قدیمی و داده‌های سپیدار دست‌نخورده‌اند.
 
 ## استقرار
-Cloudflare Worker با سورس `v3/worker.js` و D1 binding با نام `DB`. برای انتشار از Git، برنچ تست و root `v3` را انتخاب کنید. تنظیمات قدیمی `wrangler.jsonc` باید قبل از استفاده با شناسه دیتابیس جدید همگام شوند. انتشار خودکار GitHub در این مرحله برقرار نشده است.
+Cloudflare Worker با سورس `v3/worker.js` و D1 binding با نام `DB`. تنظیمات `v3/wrangler.jsonc` با Worker و شناسه D1 واقعی یکسان شده است. در Cloudflare Workers Builds، ریپازیتوری `mahdi2028git/imed-manager`، برنچ `feature/imed-manager-v2-auth` و Root directory برابر `v3` را انتخاب کنید؛ Build command را `npm run check` و Deploy command را `npm run deploy` بگذارید. نصب وابستگی‌ها با `npm install` انجام می‌شود. در صورت استفاده از GitHub Actions باید `CLOUDFLARE_API_TOKEN` و `CLOUDFLARE_ACCOUNT_ID` به صورت Secrets تنظیم شوند؛ هیچ توکنی در مخزن قرار ندهید. **اتصال خودکار GitHub به Cloudflare هنوز فعال نشده و باید از طریق Workers Builds تکمیل شود.** GitHub Pages را برای این پروژه فعال نکنید.
