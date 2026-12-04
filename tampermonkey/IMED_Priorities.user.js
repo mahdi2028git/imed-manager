@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         IMED Priorities — ثبت خودکار بر اساس اولویت‌ها
 // @namespace    https://github.com/mahdi2028git/imed-manager
-// @version      3.1.23
+// @version      3.1.24
 // @updateURL    https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Priorities.user.js
 // @downloadURL  https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Priorities.user.js
 // @match        https://register.imed.ir/SaleDistribution/Dist/*
@@ -522,15 +522,64 @@
   window.addEventListener('error',event=>{const message=event.error?.stack||event.message||'خطای نامشخص';console.error('[IMED Priorities] uncaught:',message);const panel=document.getElementById('imed-priorities-status');if(panel)panel.textContent='خطای اجرا: '+String(message).slice(0,450);});
   window.addEventListener('unhandledrejection',event=>{const message=event.reason?.stack||event.reason?.message||String(event.reason);console.error('[IMED Priorities] rejection:',message);const panel=document.getElementById('imed-priorities-status');if(panel)panel.textContent='خطای Promise: '+String(message).slice(0,450);});
   const controls=document.createElement('div');controls.dir='rtl';
-  const status=document.createElement('div');status.id='imed-priorities-status';status.style.cssText='background:#fff;color:#222;padding:8px;border:1px solid #888;max-width:420px;white-space:normal;font:13px sans-serif';status.textContent='IMED Priorities 3.1.23 آماده است';
+  const status=document.createElement('div');status.id='imed-priorities-status';status.style.cssText='background:#fff;color:#222;padding:8px;border:1px solid #888;max-width:420px;white-space:normal;font:13px sans-serif';status.textContent='IMED Priorities 3.1.24 آماده است';
   controls.style.cssText='position:fixed;bottom:8px;left:8px;z-index:99999;display:flex;flex-direction:column;gap:5px;background:#fff;padding:6px;border:1px solid #777';
   controls.append(status);
   for(const [label,fn] of [['▶ شروع خودکار',start],['▤ نمایش ۴۵۳ فاکتور',previewPriorityQueue],['■ توقف',stop]]){
     const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=async()=>{status.textContent='در حال اجرا: '+label;try{await fn();const state=session();status.textContent=state?.error?('خطا: '+state.error+' | '+String(state.errorStack||'').split('\n').slice(0,2).join(' ')):('مرحله: '+(state?.phase||'آماده')+' | بررسی‌شده: '+(state?.cursor||0)+'/10 | ردشده: '+(state?.skipped?.length||0)+' | رسید ثبت تأییدشده: '+Object.keys(receipts()).length);}catch(e){status.textContent='خطا: '+e.message+' | '+(e.stack||'').split('\n').slice(0,2).join(' ');console.error('[IMED Priorities]',e);}};controls.append(b);
   }
   document.body.append(controls);
-  status.textContent='IMED Priorities v3.1.22 | '+(isList()?'فهرست توزیع':location.pathname.toLowerCase()===form.toLowerCase()?'فرم ثبت توزیع':'صفحه دیگر: '+location.pathname);
+  status.textContent='IMED Priorities v3.1.24 | '+(isList()?'فهرست توزیع':location.pathname.toLowerCase()===form.toLowerCase()?'فرم ثبت توزیع':'صفحه دیگر: '+location.pathname);
   setTimeout(tick,700);
   window.Sys?.WebForms?.PageRequestManager?.getInstance()?.add_endRequest(()=>setTimeout(tick,500));
   setInterval(()=>{const s=session();if(s?.phase==='done'&&localStorage.getItem(key+'.owner')===s.owner)localStorage.removeItem(key+'.owner');if(s?.on&&['header','attached'].includes(s.phase))tick();},4000);
+
+  // Manual PDF queue tools consolidated from IMED_PDF_Priorities.user.js.
+  // Separate storage preserves existing manual progress and does not alter IRC/provider matching.
+  function openManualPDFQueue() {
+    const old=document.getElementById('imed-pdf-priorities');
+    if(old){old.remove();return;}
+    const manualKey='imed-pdf-priorities-v2';
+    const empty=()=>({invoices:[],index:0,done:{},skipped:{}});
+    const read=()=>{try{return {...empty(),...JSON.parse(localStorage.getItem(manualKey)||'null')}}catch{return empty()}};
+    let state=read();
+    const persist=()=>localStorage.setItem(manualKey,JSON.stringify(state));
+    const panel=document.createElement('aside');
+    panel.id='imed-pdf-priorities';
+    panel.style.cssText='position:fixed;z-index:2147483647;top:12px;right:12px;width:345px;max-height:85vh;overflow:auto;background:white;color:#123;padding:14px;border:2px solid #246;border-radius:9px;font:13px Tahoma;direction:rtl;box-shadow:0 4px 16px #555';
+    panel.innerHTML='<strong>صف دستی PDF — IMED Priorities</strong><p id="ip-status"></p><p id="ip-item"></p><div id="ip-actions"></div><textarea id="ip-import" rows="3" style="width:98%" placeholder="JSON فاکتورها را اینجا وارد کنید"></textarea><button id="ip-load">بارگذاری JSON</button><button id="ip-close">بستن</button><p style="font-size:11px">جستجوی IRC دستی است؛ نوع تأمین‌کننده در فرآیند اصلی مستقل کنترل می‌شود. این پنل ثبت نهایی نمی‌کند.</p>';
+    document.body.appendChild(panel);
+    const $=id=>panel.querySelector('#'+id);
+    const advance=()=>{state.index++;persist();render()};
+    function render(){
+      const inv=state.invoices[state.index];
+      $('ip-status').textContent='فاکتور '+(state.index+1)+' از '+state.invoices.length+' | رد شده: '+Object.keys(state.skipped).length+' | بررسی‌شده: '+Object.keys(state.done).length;
+      $('ip-item').textContent=inv?('شماره '+inv.number+' | '+(inv.date||'تاریخ نامشخص')+' | '+inv.items.length+' قلم'):'صف خالی یا تمام شده';
+      const actions=$('ip-actions');actions.replaceChildren();if(!inv)return;
+      const make=(label,fn)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.style.margin='3px';b.onclick=fn;actions.append(b)};
+      make('جستجوی IRC اول',()=>{
+        const item=inv.items.find(x=>/^\\d{16}$/.test(String(x.irc||'')));
+        if(!item)return alert('IRC معتبر نیست');
+        const field=el('txt_IRC');if(!field)return alert('فیلد IRC پیدا نشد');
+        field.value=item.irc;field.dispatchEvent(new Event('input',{bubbles:true}));field.dispatchEvent(new Event('change',{bubbles:true}));
+        alert('IRC وارد شد؛ نوع تأمین‌کننده و موجودی را در سامانه بررسی کنید');
+      });
+      make('رد فاکتور و بعدی',()=>{state.skipped[inv.id||state.index]='manual skip';advance()});
+      make('علامت بررسی‌شده و بعدی',()=>{state.done[inv.id||state.index]=new Date().toISOString();advance()});
+      make('قبلی',()=>{state.index=Math.max(0,state.index-1);persist();render()});
+    }
+    $('ip-load').onclick=()=>{
+      try{
+        const data=JSON.parse($('ip-import').value),arr=Array.isArray(data)?data:data.invoices;
+        requireThat(Array.isArray(arr)&&arr.every(x=>x&&x.number&&Array.isArray(x.items)),'ساختار JSON باید invoices شامل number و items باشد');
+        state={invoices:arr,index:0,done:{},skipped:{}};persist();render();
+      }catch(e){alert('JSON نامعتبر: '+e.message)}
+    };
+    $('ip-close').onclick=()=>panel.remove();
+    render();
+  }
+  window.IMEDPriorities.openManualPDFQueue=openManualPDFQueue;
+  if(location.pathname.toLowerCase()===form.toLowerCase()){
+    const b=document.createElement('button');b.type='button';b.textContent='▤ صف دستی PDF';b.onclick=openManualPDFQueue;controls.append(b);
+  }
 })();
