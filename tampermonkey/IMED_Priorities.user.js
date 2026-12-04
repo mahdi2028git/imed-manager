@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         IMED Priorities — ثبت خودکار بر اساس اولویت‌ها
 // @namespace    https://github.com/mahdi2028git/imed-manager
-// @version      3.1.25
+// @version      3.1.26
 // @updateURL    https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Priorities.user.js
 // @downloadURL  https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Priorities.user.js
 // @match        https://register.imed.ir/SaleDistribution/Dist/*
@@ -339,6 +339,14 @@
       s.cursor++;s.phase='next';save(s);location.assign(form);return;
     }
     requireThat(location.pathname.toLowerCase()===form.toLowerCase(),'صفحه ثبت توزیع باز نیست');
+    if (s.phase==='skip_cleanup_pending') {
+      if(draft().length){
+        const cleanup=deleteAllRowsButton();
+        requireThat(cleanup&&!cleanup.disabled,'پاک‌سازی فاکتور ردشده تأیید نشد');
+        return;
+      }
+      s.phase='next';save(s);location.assign(form);return;
+    }
     if (s.phase==='cleanup_pending') {
       if (draft().length) {
         requireThat(deleteAllRowsButton(),'حذف ردیف‌ها تأیید نشد؛ بررسی دستی لازم است');
@@ -395,8 +403,14 @@
         s.history[g.date.slice(0,4)+'|'+g.no]=true;
         log('رد شدن فاکتور به علت موجودی ناکافی',g.no,line.irc);
         if (s.alloc.length || draft().length) {
+          // Never carry partially allocated stock into the next invoice.
+          const cleanup=deleteAllRowsButton();
+          if(cleanup&&!cleanup.disabled){
+            s.cursor++;s.line=0;s.alloc=[];s.phase='skip_cleanup_pending';save(s);
+            cleanup.click();return;
+          }
           s.on=false;s.phase='needs_form_cleanup';
-          s.error='فاکتور ناقص است؛ فرم باید پاک‌سازی و کنترل شود: '+g.no;
+          s.error='فاکتور ناقص است و دکمه پاک‌سازی در دسترس نیست: '+g.no;
           save(s);return;
         }
         s.cursor++;s.phase='next';s.line=0;s.alloc=[];save(s);
