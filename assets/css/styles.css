@@ -433,3 +433,8 @@ tbody tr:hover{background:#f5f9ff}
     min-width: 1050px !important;
   }
 }
+
+/* Consistent sidebar links and responsive layout, v0.31 */
+.nav .nav-link{display:flex;align-items:center;gap:11px;width:100%;padding:12px 13px;border:0;border-radius:11px;background:transparent;color:#c7d4e3;text-align:right;text-decoration:none;font-size:14px;line-height:1.6;box-sizing:border-box}
+.nav .nav-link:hover,.nav .nav-link:focus-visible{background:var(--nav2);color:#fff}
+@media(max-width:900px){.nav .nav-link{display:flex!important;flex:0 0 auto!important;align-items:center!important;justify-content:center!important;min-width:max-content!important;width:auto!important;min-height:42px!important;padding:8px 11px!important;white-space:nowrap!important;font-size:12px!important}.sidebar{min-width:0!important}.nav{min-width:0!important;max-width:100%!important}}
