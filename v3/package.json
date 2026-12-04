@@ -3,12 +3,17 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite --host 127.0.0.1",
-    "build": "vite build"
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "check": "wrangler deploy --dry-run",
+    "build:prototype": "vite build"
   },
   "dependencies": {
     "@vitejs/plugin-vue": "^5.2.0",
     "vite": "^6.1.0",
     "vue": "^3.5.0"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
   }
 }
