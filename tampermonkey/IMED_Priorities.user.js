@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         IMED Priorities — ثبت خودکار بر اساس اولویت‌ها
 // @namespace    https://github.com/mahdi2028git/imed-manager
-// @version      3.1.27
+// @version      3.1.28
 // @updateURL    https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Priorities.user.js
 // @downloadURL  https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Priorities.user.js
 // @match        https://register.imed.ir/SaleDistribution/Dist/*
@@ -132,8 +132,8 @@
     // Preflight the complete ten-invoice batch before any portal mutation.
     // A partial or ambiguous batch must not be issued automatically.
     const invalid=selected.filter(g=>g.requiresReview||!g.receiver||!g.university);
-    requireThat(!invalid.length,'ثبت خودکار متوقف: فاکتورهای نیازمند بررسی: '+invalid.map(g=>g.no+' ('+g.reasons.join('، ')+')').join('؛ '));
-    validate(selected,{});
+    for(const g of invalid){g.requiresReview=true;if(!g.receiver||!g.university)g.reasons.push('گیرنده یا دانشگاه نامشخص');}
+    for(const g of selected.filter(g=>!g.requiresReview)){try{validate([g],{});}catch(e){g.requiresReview=true;g.reasons.push(e.message);}}
     await input('queue',selected);
     console.table(selected.map(x=>({priority:x.priority_rank,invoice:x.no,date:x.date,
       lines:x.lines.length,status:x.reasons.join('؛ ')})));
@@ -324,8 +324,7 @@
       while(s.cursor<q.length){
         const candidate=q[s.cursor];
         if(candidate.requiresReview){
-          s.on=false;s.phase='needs_invoice_review';s.error='فاکتور '+(candidate.no||'#'+candidate.priority_rank)+' نیازمند بررسی: '+candidate.reasons.join('؛ ');
-          save(s);return;
+          s.skipped ||= [];s.skipped.push({invoice:candidate.no,date:candidate.date,reason:candidate.reasons.join('؛ ')});s.cursor++;save(s);continue;
         }
         const duplicate=s.history[candidate.date.slice(0,4)+'|'+candidate.no]||receipts()[candidate.date+'|'+candidate.no];
         if(!duplicate)break;
@@ -547,17 +546,17 @@
   window.addEventListener('error',event=>{const message=event.error?.stack||event.message||'خطای نامشخص';console.error('[IMED Priorities] uncaught:',message);const panel=document.getElementById('imed-priorities-status');if(panel)panel.textContent='خطای اجرا: '+String(message).slice(0,450);});
   window.addEventListener('unhandledrejection',event=>{const message=event.reason?.stack||event.reason?.message||String(event.reason);console.error('[IMED Priorities] rejection:',message);const panel=document.getElementById('imed-priorities-status');if(panel)panel.textContent='خطای Promise: '+String(message).slice(0,450);});
   const controls=document.createElement('div');controls.dir='rtl';
-  const status=document.createElement('div');status.id='imed-priorities-status';status.style.cssText='background:#fff;color:#222;padding:8px;border:1px solid #888;max-width:420px;white-space:normal;font:13px sans-serif';status.textContent='IMED Priorities 3.1.24 آماده است';
+  const status=document.createElement('div');status.id='imed-priorities-status';status.style.cssText='background:#fff;color:#222;padding:8px;border:1px solid #888;max-width:420px;white-space:normal;font:13px sans-serif';status.textContent='IMED Priorities 3.1.28 آماده است';
   controls.style.cssText='position:fixed;bottom:8px;left:8px;z-index:99999;display:flex;flex-direction:column;gap:5px;background:#fff;padding:6px;border:1px solid #777';
   controls.append(status);
   for(const [label,fn] of [['▶ شروع خودکار',start],['▤ نمایش ۴۵۳ فاکتور',previewPriorityQueue],['■ توقف',stop]]){
     const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=async()=>{status.textContent='در حال اجرا: '+label;try{await fn();const state=session();status.textContent=state?.error?('خطا: '+state.error+' | '+String(state.errorStack||'').split('\n').slice(0,2).join(' ')):('مرحله: '+(state?.phase||'آماده')+' | بررسی‌شده: '+(state?.cursor||0)+'/10 | ردشده: '+(state?.skipped?.length||0)+' | رسید ثبت تأییدشده: '+Object.keys(receipts()).length);}catch(e){status.textContent='خطا: '+e.message+' | '+(e.stack||'').split('\n').slice(0,2).join(' ');console.error('[IMED Priorities]',e);}};controls.append(b);
   }
   document.body.append(controls);
-  status.textContent='IMED Priorities v3.1.24 | '+(isList()?'فهرست توزیع':location.pathname.toLowerCase()===form.toLowerCase()?'فرم ثبت توزیع':'صفحه دیگر: '+location.pathname);
+  status.textContent='IMED Priorities v3.1.28 | '+(isList()?'فهرست توزیع':location.pathname.toLowerCase()===form.toLowerCase()?'فرم ثبت توزیع':'صفحه دیگر: '+location.pathname);
   setTimeout(tick,700);
   window.Sys?.WebForms?.PageRequestManager?.getInstance()?.add_endRequest(()=>setTimeout(tick,500));
-  setInterval(()=>{const s=session();if(s?.phase==='done'&&localStorage.getItem(key+'.owner')===s.owner)localStorage.removeItem(key+'.owner');if(s?.on&&['header','attached'].includes(s.phase))tick();},4000);
+  setInterval(()=>{const s=session();if(s?.phase==='done'&&localStorage.getItem(key+'.owner')===s.owner)localStorage.removeItem(key+'.owner');if(s?.on&&['search','header','attached','cleanup_pending','skip_cleanup_pending'].includes(s.phase)&&!window.Sys?.WebForms?.PageRequestManager?.getInstance()?.get_isInAsyncPostBack?.())tick();},4000);
 
   // Manual PDF queue tools consolidated from IMED_PDF_Priorities.user.js.
   // Separate storage preserves existing manual progress and does not alter IRC/provider matching.
