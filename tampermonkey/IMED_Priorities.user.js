@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         IMED Priorities — ثبت خودکار بر اساس اولویت‌ها
 // @namespace    https://github.com/mahdi2028git/imed-manager
-// @version      3.1.26
+// @version      3.1.27
 // @updateURL    https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Priorities.user.js
 // @downloadURL  https://raw.githubusercontent.com/mahdi2028git/imed-manager/main/tampermonkey/IMED_Priorities.user.js
 // @match        https://register.imed.ir/SaleDistribution/Dist/*
@@ -312,6 +312,14 @@
     if(s.phase==='issued'&&!document.body.innerText.includes('با موفقیت صادر گردید'))throw Error('صدور باید در فهرست توزیع بررسی شود؛ ارسال دوباره متوقف است');
     const q=await input('queue');
     requireThat(Array.isArray(q),'صف فاکتورها بارگذاری نشده؛ ابتدا «شروع خودکار» را دوباره اجرا کن');
+    if (s.phase==='skip_cleanup_pending') {
+      if(draft().length){
+        const cleanup=deleteAllRowsButton();
+        requireThat(cleanup&&!cleanup.disabled,'پاک‌سازی فاکتور ردشده تأیید نشد');
+        return;
+      }
+      s.phase='next';save(s);location.assign(form);return;
+    }
     if(s.phase==='next'){
       while(s.cursor<q.length){
         const candidate=q[s.cursor];
@@ -339,14 +347,6 @@
       s.cursor++;s.phase='next';save(s);location.assign(form);return;
     }
     requireThat(location.pathname.toLowerCase()===form.toLowerCase(),'صفحه ثبت توزیع باز نیست');
-    if (s.phase==='skip_cleanup_pending') {
-      if(draft().length){
-        const cleanup=deleteAllRowsButton();
-        requireThat(cleanup&&!cleanup.disabled,'پاک‌سازی فاکتور ردشده تأیید نشد');
-        return;
-      }
-      s.phase='next';save(s);location.assign(form);return;
-    }
     if (s.phase==='cleanup_pending') {
       if (draft().length) {
         requireThat(deleteAllRowsButton(),'حذف ردیف‌ها تأیید نشد؛ بررسی دستی لازم است');
