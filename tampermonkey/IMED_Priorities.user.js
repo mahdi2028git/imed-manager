@@ -558,7 +558,7 @@
       const actions=$('ip-actions');actions.replaceChildren();if(!inv)return;
       const make=(label,fn)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.style.margin='3px';b.onclick=fn;actions.append(b)};
       make('جستجوی IRC اول',()=>{
-        const item=inv.items.find(x=>/^\\d{16}$/.test(String(x.irc||'')));
+        const item=inv.items.find(x=>/^\d{16}$/.test(String(x.irc||'')));
         if(!item)return alert('IRC معتبر نیست');
         const field=el('txt_IRC');if(!field)return alert('فیلد IRC پیدا نشد');
         field.value=item.irc;field.dispatchEvent(new Event('input',{bubbles:true}));field.dispatchEvent(new Event('change',{bubbles:true}));
