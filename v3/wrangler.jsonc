@@ -1,0 +1,1 @@
+{"name":"imed-manager-v3","main":"worker.js","compatibility_date":"2026-11-01","assets":{"directory":"dist","binding":"ASSETS"},"d1_databases":[{"binding":"DB","database_name":"imed-manager-v3","database_id":"REPLACE_WITH_NEW_D1_DATABASE_ID"}]}
