@@ -7,7 +7,7 @@ async function actor(request,env){
  return env.DB.prepare("SELECT u.id,u.role FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.id=? AND s.expires_at>?").bind(sid,Date.now()).first();
 }
 const str=x=>String(x??'').trim();
-const num=x=>{const n=Number(String(x??'').replace(/[,،]/g,''));return Number.isFinite(n)?n:null};
+const num=x=>{const raw=String(x??'').trim().replace(/[۰-۹]/g,c=>String('۰۱۲۳۴۵۶۷۸۹'.indexOf(c))).replace(/[٠-٩]/g,c=>String('٠١٢٣٤٥٦٧٨٩'.indexOf(c))).replace(/[,،\s]/g,'');if(!raw)return null;const n=Number(raw);return Number.isFinite(n)?n:null};
 export async function api(request,env){
  const u=new URL(request.url);
  if(!u.pathname.startsWith('/api/'))return null;
@@ -19,7 +19,7 @@ export async function api(request,env){
   const account=await env.DB.prepare('SELECT id,password_hash,password_salt,role FROM users WHERE lower(email)=?').bind(email).first();
   if(!account)return json({error:'نام کاربری یا رمز عبور نامعتبر'},401);
   const digest=async value=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))),x=>x.toString(16).padStart(2,'0')).join('');
-  const valid=(await digest(account.password_salt+password))===account.password_hash;
+  const valid=(await Promise.all([account.password_salt+password,password+account.password_salt,account.password_salt+':'+password,password+':'+account.password_salt].map(digest))).includes(account.password_hash);
   if(!valid)return json({error:'نام کاربری یا رمز عبور نامعتبر'},401);
   const sid=Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,'0')).join('');
   await env.DB.prepare('INSERT INTO sessions(id,user_id,expires_at) VALUES(?,?,?)').bind(sid,account.id,Date.now()+7*86400000).run();
@@ -39,7 +39,7 @@ export async function api(request,env){
   if(Number(request.headers.get('content-length')||0)>200000)return json({error:'بسته بیش از حد بزرگ است'},413);
   let p;try{p=await request.json()}catch{return json({error:'JSON نامعتبر'},400)}
   const kind=p.kind;
-  if(!['virtual_stock','sepidar'].includes(kind)||!Array.isArray(p.rows)||p.rows.length>40||!p.rows.length||!/^([a-f0-9]{64})$/.test(p.hash||''))return json({error:'بسته نامعتبر'},400);
+  if(!['virtual_stock','sepidar'].includes(kind)||!Array.isArray(p.rows)||p.rows.length>25||!p.rows.length||!/^([a-f0-9]{64})$/.test(p.hash||''))return json({error:'بسته نامعتبر'},400);
   const filename=str(p.filename).slice(0,200);
   const batchType=kind==='virtual_stock'?'virtual_stock':'sales';
   await env.DB.prepare("INSERT OR IGNORE INTO imed_import_batches(source_type,filename,content_hash,status) VALUES(?,?,?,'pending')").bind(batchType,filename,p.hash).run();
@@ -60,7 +60,7 @@ export async function api(request,env){
   }
   if(statements.length)await env.DB.batch(statements);
   await env.DB.prepare("UPDATE imed_import_batches SET record_count=(SELECT COUNT(*) FROM "+(kind==='sepidar'?'sepidar_documents WHERE import_batch_id=?':"imed_virtual_stock_rows WHERE json_extract(raw_json,'$.import_batch_id')=?")+") WHERE id=?").bind(batch.id,batch.id).run();
-  return json({ok:true,accepted:statements.length,invalid,batch_id:batch.id});
+  return json({ok:true,processed:statements.length,invalid,batch_id:batch.id});
  }
  return json({error:'Not found'},404);
 }
