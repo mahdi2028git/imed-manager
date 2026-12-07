@@ -1,0 +1,51 @@
+// IMED Manager Cloudflare Worker API (JavaScript, D1)
+const json=(data,status=200)=>Response.json(data,{status,headers:{'cache-control':'no-store','x-content-type-options':'nosniff'}});
+const cookie=(request,name)=>request.headers.get('cookie')?.split(';').map(x=>x.trim()).find(x=>x.startsWith(name+'='))?.slice(name.length+1);
+async function actor(request,env){
+ const sid=cookie(request,'imed_session');
+ if(!sid||!/^[-_a-zA-Z0-9]{20,256}$/.test(sid))return null;
+ return env.DB.prepare("SELECT u.id,u.role FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.id=? AND s.expires_at>?").bind(sid,Math.floor(Date.now()/1000)).first();
+}
+const str=x=>String(x??'').trim();
+const num=x=>{const n=Number(String(x??'').replace(/[,،]/g,''));return Number.isFinite(n)?n:null};
+export async function api(request,env){
+ const u=new URL(request.url);
+ if(!u.pathname.startsWith('/api/'))return null;
+ if(!env.DB)return json({error:'D1 binding unavailable'},503);
+ const user=await actor(request,env);
+ if(!user)return json({error:'برای ذخیره ابری ابتدا وارد حساب مدیریت شوید.'},401);
+ if(u.pathname==='/api/session'&&request.method==='GET')return json({ok:true,role:user.role});
+ if(u.pathname==='/api/stats'&&request.method==='GET'){
+  const [stock,documents]=await Promise.all([env.DB.prepare('SELECT COUNT(*) n FROM imed_virtual_stock_rows').first(),env.DB.prepare('SELECT COUNT(*) n FROM sepidar_documents').first()]);
+  return json({ok:true,stock:stock.n,documents:documents.n});
+ }
+ if(u.pathname==='/api/import'&&request.method==='POST'){
+  if(user.role!=='admin')return json({error:'دسترسی نوشتن ندارید'},403);
+  if(Number(request.headers.get('content-length')||0)>200000)return json({error:'بسته بیش از حد بزرگ است'},413);
+  let p;try{p=await request.json()}catch{return json({error:'JSON نامعتبر'},400)}
+  const kind=p.kind;
+  if(!['virtual_stock','sepidar'].includes(kind)||!Array.isArray(p.rows)||p.rows.length>40||!p.rows.length||!/^([a-f0-9]{64})$/.test(p.hash||''))return json({error:'بسته نامعتبر'},400);
+  const filename=str(p.filename).slice(0,200);
+  const batchType=kind==='virtual_stock'?'virtual_stock':'sales';
+  await env.DB.prepare("INSERT OR IGNORE INTO imed_import_batches(source_type,filename,content_hash,status) VALUES(?,?,?,'pending')").bind(batchType,filename,p.hash).run();
+  const batch=await env.DB.prepare('SELECT id FROM imed_import_batches WHERE source_type=? AND content_hash=?').bind(batchType,p.hash).first();
+  const statements=[];let invalid=0;
+  for(const r of p.rows){
+   const sourceRow=num(r.source_row);
+   if(!Number.isInteger(sourceRow)||sourceRow<1){invalid++;continue}
+   if(kind==='sepidar'){
+    const qty=num(r.quantity);
+    if(!str(r.document_type)||!str(r.document_no)||!str(r.item_name)||qty===null||qty<=0){invalid++;continue}
+    statements.push(env.DB.prepare("INSERT OR IGNORE INTO sepidar_documents(import_batch_id,source_row,source_file,document_type,document_no,document_date,product_code,irc,item_name,quantity,customer_name,warehouse_name,unit_price,total_price,raw_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(batch.id,sourceRow,filename,str(r.document_type),str(r.document_no),str(r.document_date),str(r.product_code),str(r.irc),str(r.item_name),qty,str(r.customer_name),str(r.warehouse_name),num(r.unit_price),num(r.total_price),JSON.stringify(r)));
+   }else{
+    const remaining=num(r.remaining);
+    if(!str(r.inventory_code)||remaining===null||remaining<0){invalid++;continue}
+    statements.push(env.DB.prepare("INSERT INTO imed_virtual_stock_rows(source_row,irc,inventory_code,provider_type,product_name,virtual_stock_qty,raw_json,entry_date,main_group,sub_group,persian_distinction,legal_company,country_of_origin,primary_supplier,model,distributed_qty,initial_qty,distribution_issuer,batch_number) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM imed_virtual_stock_rows WHERE json_extract(raw_json,'$.import_batch_id')=? AND source_row=?)").bind(sourceRow,str(r.irc),str(r.inventory_code),str(r.provider_type),str(r.product_name),remaining,JSON.stringify({...r,import_batch_id:batch.id}),str(r.entry_date),str(r.main_group),str(r.sub_group),str(r.persian_distinction),str(r.legal_company),str(r.country_of_origin),str(r.primary_supplier),str(r.model),num(r.distributed_qty),num(r.initial_qty),str(r.distribution_issuer),str(r.batch_number),batch.id,sourceRow));
+   }
+  }
+  if(statements.length)await env.DB.batch(statements);
+  await env.DB.prepare("UPDATE imed_import_batches SET record_count=(SELECT COUNT(*) FROM "+(kind==='sepidar'?'sepidar_documents WHERE import_batch_id=?':"imed_virtual_stock_rows WHERE json_extract(raw_json,'$.import_batch_id')=?")+") WHERE id=?").bind(batch.id,batch.id).run();
+  return json({ok:true,accepted:statements.length,invalid,batch_id:batch.id});
+ }
+ return json({error:'Not found'},404);
+}
