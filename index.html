@@ -67,8 +67,8 @@ async function uploadParsed(kind,item,rows){
 async function saveToD1(){
  await cloudApi('/session');
  const jobs=[];
- if(inputBlobs.stock)jobs.push({kind:'virtual_stock',item:inputBlobs.stock,rows:state.stock.map(stockRecord)});
- if(inputBlobs.sales)jobs.push({kind:'sepidar',item:inputBlobs.sales,rows:[...state.sales,...state.inbound].map(sepidarRecord)});
+ if(inputBlobs.stock)jobs.push({kind:'virtual_stock',item:inputBlobs.stock,rows:state.stock.map((r,i)=>({...stockRecord(r),source_row:i+1}))});
+ if(inputBlobs.sales)jobs.push({kind:'sepidar',item:inputBlobs.sales,rows:[...state.sales,...state.inbound].map((r,i)=>({...sepidarRecord(r),source_row:i+1}))});
  if(!jobs.length)throw Error('فایلی برای ذخیره انتخاب نشده است');
  let accepted=0,invalid=0;
  for(const job of jobs){const result=await uploadParsed(job.kind,job.item,job.rows);accepted+=result.accepted;invalid+=result.invalid}
