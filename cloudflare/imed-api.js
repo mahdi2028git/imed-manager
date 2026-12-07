@@ -27,6 +27,11 @@ export async function api(request,env){
   response.headers.set('set-cookie','imed_session='+sid+'; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=604800');
   return response;
  }
+ if(u.pathname==='/api/logout'&&request.method==='POST'){
+  const sid=cookie(request,'imed_session');
+  if(sid)await env.DB.prepare('DELETE FROM sessions WHERE id=?').bind(sid).run();
+  const response=json({ok:true});response.headers.set('set-cookie','imed_session=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0');return response;
+ }
  const user=await actor(request,env);
  if(!user)return json({error:'برای ذخیره ابری ابتدا وارد حساب مدیریت شوید.'},401);
  if(u.pathname==='/api/session'&&request.method==='GET')return json({ok:true,role:user.role});
