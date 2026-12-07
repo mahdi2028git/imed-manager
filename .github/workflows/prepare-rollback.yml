@@ -1,0 +1,36 @@
+name: Prepare safe rollback PR
+on:
+  workflow_dispatch:
+    inputs:
+      target_commit:
+        description: 'Known good commit SHA (restore project files to this version)'
+        required: true
+        type: string
+permissions:
+  contents: write
+  pull-requests: write
+jobs:
+  rollback-pr:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Validate target and prepare rollback branch
+        env:
+          TARGET: ${{ inputs.target_commit }}
+        run: |
+          git cat-file -e "$TARGET^{commit}"
+          git merge-base --is-ancestor "$TARGET" HEAD || { echo 'Target must be an ancestor of main'; exit 1; }
+          BRANCH="rollback/$(date -u +%Y%m%d%H%M%S)"
+          echo "BRANCH=$BRANCH" >> "$GITHUB_ENV"
+          git switch -c "$BRANCH"
+          git restore --source="$TARGET" --staged --worktree -- .
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Prepare rollback to $TARGET" || { echo 'Already at requested version'; exit 1; }
+          git push origin "$BRANCH"
+      - name: Open rollback PR (never overwrite main automatically)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ inputs.target_commit }}
+        run: |
+          gh pr create --base main --head "$BRANCH" --title "Rollback project to $TARGET" --body "Review changes and required CI checks before merging. This restores tracked files from the chosen known-good commit; no direct force push to main."
