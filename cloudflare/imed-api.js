@@ -4,7 +4,7 @@ const cookie=(request,name)=>request.headers.get('cookie')?.split(';').map(x=>x.
 async function actor(request,env){
  const sid=cookie(request,'imed_session');
  if(!sid||!/^[-_a-zA-Z0-9]{20,256}$/.test(sid))return null;
- return env.DB.prepare("SELECT u.id,u.role FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.id=? AND s.expires_at>?").bind(sid,Math.floor(Date.now()/1000)).first();
+ return env.DB.prepare("SELECT u.id,u.role FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.id=? AND s.expires_at>?").bind(sid,Date.now()).first();
 }
 const str=x=>String(x??'').trim();
 const num=x=>{const n=Number(String(x??'').replace(/[,،]/g,''));return Number.isFinite(n)?n:null};
@@ -12,6 +12,21 @@ export async function api(request,env){
  const u=new URL(request.url);
  if(!u.pathname.startsWith('/api/'))return null;
  if(!env.DB)return json({error:'D1 binding unavailable'},503);
+ if(u.pathname==='/api/login'&&request.method==='POST'){
+  let p;try{p=await request.json()}catch{return json({error:'درخواست نامعتبر'},400)}
+  const email=str(p.email).toLowerCase(),password=String(p.password||'');
+  if(email.length>254||password.length>256||!email||!password)return json({error:'نام کاربری یا رمز عبور نامعتبر'},401);
+  const account=await env.DB.prepare('SELECT id,password_hash,password_salt,role FROM users WHERE lower(email)=?').bind(email).first();
+  if(!account)return json({error:'نام کاربری یا رمز عبور نامعتبر'},401);
+  const digest=async value=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))),x=>x.toString(16).padStart(2,'0')).join('');
+  const valid=(await digest(account.password_salt+password))===account.password_hash;
+  if(!valid)return json({error:'نام کاربری یا رمز عبور نامعتبر'},401);
+  const sid=Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,'0')).join('');
+  await env.DB.prepare('INSERT INTO sessions(id,user_id,expires_at) VALUES(?,?,?)').bind(sid,account.id,Date.now()+7*86400000).run();
+  const response=json({ok:true,role:account.role});
+  response.headers.set('set-cookie','imed_session='+sid+'; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=604800');
+  return response;
+ }
  const user=await actor(request,env);
  if(!user)return json({error:'برای ذخیره ابری ابتدا وارد حساب مدیریت شوید.'},401);
  if(u.pathname==='/api/session'&&request.method==='GET')return json({ok:true,role:user.role});
