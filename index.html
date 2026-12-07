@@ -45,7 +45,7 @@ const dbOpen=()=>new Promise((resolve,reject)=>{const req=indexedDB.open('IMED_M
 const dbRequest=(store,method,...args)=>new Promise((resolve,reject)=>{const req=store[method](...args);req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)});
 async function dbAction(mode){const db=await dbOpen();try{const tx=db.transaction('files',mode==='read'?'readonly':'readwrite'),store=tx.objectStore('files');return {db,tx,store}}catch(e){db.close();throw e}}
 const storageMessage=m=>{$('storageStatus').textContent=m};
-$('saveInputs').onclick=async()=>{try{const available=['sales','stock'].filter(k=>inputBlobs[k]);if(!available.length){storageMessage('ابتدا حداقل یک فایل را انتخاب کنید.');return}const {db,tx,store}=await dbAction('write');await Promise.all(available.map(k=>dbRequest(store,'put',inputBlobs[k],k)));db.close();storageMessage('در حال ذخیره اطلاعات…');if(cloudEnabled){await saveToD1()}else{storageMessage('ذخیره محلی انجام شد.')}}catch(e){storageMessage('خطای ذخیره: '+e.message)}};
+$('saveInputs').onclick=async()=>{try{const available=['sales','stock'].filter(k=>inputBlobs[k]);if(!available.length){storageMessage('ابتدا حداقل یک فایل را انتخاب کنید.');return}const {db,tx,store}=await dbAction('write');await Promise.all(available.map(k=>dbRequest(store,'put',inputBlobs[k],k)));db.close();storageMessage('در حال ذخیره در D1…');$('saveInputs').disabled=true;try{if(cloudEnabled){await saveToD1()}else{storageMessage('ذخیره محلی انجام شد.')}}finally{$('saveInputs').disabled=false}}catch(e){storageMessage('خطای ذخیره: '+e.message)}};
 $('restoreInputs').onclick=async()=>{try{if(false){/* remote raw file restore intentionally disabled: D1 stores normalized records */}const {db,store}=await dbAction('read');const entries=await Promise.all(['sales','inbound','stock'].map(k=>dbRequest(store,'get',k)));db.close();if(!entries.some(Boolean)){storageMessage('فایل ذخیره‌شده‌ای در این مرورگر وجود ندارد.');return}if(!window.XLSX)throw Error('کتابخانه Excel بارگیری نشده است');for(let i=0;i<3;i++){const k=['sales','inbound','stock'][i],item=entries[i];if(!item)continue;const wb=XLSX.read(item.data,{type:'array',raw:false});if(k==='sales'){const parsed=parseFactors(wb);state.sales=parsed.sales;state.inbound=parsed.inbound}else if(k==='stock')state.stock=parse(wb);else continue;inputBlobs[k]=item;$(k+'State').textContent='بازیابی شد: '+item.name+' · '+fmt(state[k].length)+' ردیف'}Object.keys(pages).forEach(k=>pages[k]=0);refresh();storageMessage('اطلاعات ذخیره‌شده بازیابی شد.')}catch(e){storageMessage('خطای بازیابی: '+e.message)}};
 $('clearInputs').onclick=async()=>{if(!confirm('اطلاعات ذخیره‌شده این برنامه در همین مرورگر حذف شود؟ فایل‌های اصلی شما حذف نمی‌شوند.'))return;try{const {db,store}=await dbAction('write');await dbRequest(store,'clear');db.close();storageMessage('اطلاعات ذخیره‌شده مرورگر پاک شد؛ فایل‌های اصلی دست‌نخورده‌اند.')}catch(e){storageMessage('خطای پاک‌کردن: '+e.message)}};
 const inputBlobs={};
@@ -53,17 +53,17 @@ const cloudEnabled=true; // Cloudflare D1 API requires an authenticated admin se
 $('cloudLogin').onclick=async()=>{try{const r=await cloudApi('/login',{method:'POST',body:JSON.stringify({email:$('cloudEmail').value,password:$('cloudPassword').value})});$('cloudPassword').value='';$('cloudLoginStatus').textContent='ورود موفق؛ ذخیره ابری آماده است ('+r.role+')'}catch(e){$('cloudLoginStatus').textContent='خطای ورود: '+e.message}};
 $('cloudCheck').onclick=async()=>{try{const r=await cloudApi('/stats');$('cloudLoginStatus').textContent='D1 متصل: '+r.stock+' ردیف انبار مجازی و '+r.documents+' ردیف سپیدار'}catch(e){$('cloudLoginStatus').textContent='اتصال برقرار نشد: '+e.message}};
 
-const excelValue=(r,name)=>{const i=r.head.findIndex(h=>String(h).trim()===name);return i<0?'':String(r.cells[i]??'').trim()};
+const excelValue=(r,name)=>{const normal=x=>String(x??'').replace(/ي/g,'ی').replace(/ك/g,'ک').replace(/\u200c/g,'').replace(/\s+/g,'').trim();const i=r.head.findIndex(h=>normal(h)===normal(name));return i<0?'':String(r.cells[i]??'').trim()};
 const stockRecord=r=>({source_row:r.row,inventory_code:excelValue(r,'کد انبار مجازی'),entry_date:excelValue(r,'تاریخ ورود به انبار مجازی'),irc:excelValue(r,'IRC'),main_group:excelValue(r,'گروه اصلی'),sub_group:excelValue(r,'گروه فرعی'),product_name:excelValue(r,'نام فارسی کالا'),persian_distinction:excelValue(r,'وجه افتراق فارسی'),legal_company:excelValue(r,'کمپانی قانونی'),country_of_origin:excelValue(r,'کشور سازنده اصلی'),primary_supplier:excelValue(r,'شرکت تامین کننده اصلی'),model:excelValue(r,'مدل'),distributed_qty:excelValue(r,'تعداد توزیع'),initial_qty:excelValue(r,'تعداد کل موجودی اولیه'),remaining:excelValue(r,'تعداد باقیمانده در انبار مجازی'),provider_type:excelValue(r,'نوع تامین کننده'),distribution_issuer:excelValue(r,'صادر کننده سند توزیع'),batch_number:excelValue(r,'شماره سری ساخت / بچ')});
-const sepidarRecord=r=>({source_row:r.row,document_type:String(r.cells[1]??''),document_no:String(r.cells[4]??''),document_date:String(r.cells[5]??''),product_code:String(r.cells[6]??''),irc:'',item_name:String(r.cells[7]??''),quantity:String(r.cells[8]??''),customer_name:String(r.cells[9]??''),warehouse_name:String(r.cells[10]??''),unit_price:String(r.cells[11]??''),total_price:String(r.cells[12]??'')});
+const sepidarRecord=r=>({source_row:r.row,document_type:String(r.cells[1]||((String(r.cells[0]||'').trim().toUpperCase()==='SALES')?'فاکتور فروش':'رسید انبار')),document_no:String(r.cells[4]??''),document_date:String(r.cells[5]??''),product_code:String(r.cells[6]??''),irc:'',item_name:String(r.cells[7]??''),quantity:String(r.cells[8]??''),customer_name:String(r.cells[9]??''),warehouse_name:String(r.cells[10]??''),unit_price:String(r.cells[11]??''),total_price:String(r.cells[12]??'')});
 async function uploadParsed(kind,item,rows){
  const hashBytes=await crypto.subtle.digest('SHA-256',item.data);
  const hash=Array.from(new Uint8Array(hashBytes),x=>x.toString(16).padStart(2,'0')).join('');
  let accepted=0,invalid=0;
- for(let i=0;i<rows.length;i+=40){
-  const res=await cloudApi('/import',{method:'POST',body:JSON.stringify({kind,filename:item.name,hash,rows:rows.slice(i,i+40)})});
-  accepted+=res.accepted;invalid+=res.invalid;
-  storageMessage('ذخیره D1: '+Math.min(i+40,rows.length)+' از '+rows.length+' ردیف پردازش شد');
+ for(let i=0;i<rows.length;i+=25){
+  const res=await cloudApi('/import',{method:'POST',body:JSON.stringify({kind,filename:item.name,hash,rows:rows.slice(i,i+25)})});
+  accepted+=res.processed||0;invalid+=res.invalid||0;
+  storageMessage('ذخیره D1: '+Math.min(i+25,rows.length)+' از '+rows.length+' ردیف پردازش شد');
  }
  return {accepted,invalid};
 }
@@ -75,7 +75,7 @@ async function saveToD1(){
  if(!jobs.length)throw Error('فایلی برای ذخیره انتخاب نشده است');
  let accepted=0,invalid=0;
  for(const job of jobs){const result=await uploadParsed(job.kind,job.item,job.rows);accepted+=result.accepted;invalid+=result.invalid}
- storageMessage('ذخیره در Cloudflare D1 انجام شد؛ پردازش: '+accepted+'، نامعتبر: '+invalid+'. آپلود مجدد ردیف تکراری ایجاد نمی‌کند.');
+ const stats=await cloudApi('/stats');storageMessage('ذخیره در Cloudflare D1 تأیید شد؛ پردازش: '+accepted+'، نامعتبر: '+invalid+' | موجودی ثبت‌شده در D1: '+stats.stock+' ردیف انبار و '+stats.documents+' ردیف سپیدار.');
 }
 
 const cloudApi=async(path,options={})=>{const r=await fetch('/api'+path,{credentials:'same-origin',headers:{'content-type':'application/json'},...options});const j=await r.json();if(!r.ok)throw Error(j.error||'Cloudflare API error');return j};
