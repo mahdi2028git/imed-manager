@@ -21,7 +21,7 @@ export async function api(request,env){
   if(email.length>254||password.length>256||!email||!password)return json({error:'نام کاربری یا رمز عبور نامعتبر'},401);
   const account=await env.DB.prepare('SELECT id,password_hash,password_salt,role FROM users WHERE lower(email)=?').bind(email).first();
   if(!account)return json({error:'نام کاربری یا رمز عبور نامعتبر'},401);
-  let valid=false;try{valid=(await pbkdf(password,account.password_salt))===account.password_hash}catch(e){console.error('AUTH_KDF_FAILURE',e);return json({error:'خطای پردازش رمز در سرور',code:'AUTH_KDF_FAILURE'},503)}
+  let valid=false;try{valid=(await pbkdf(password,account.password_salt))===account.password_hash}catch(e){console.error('AUTH_KDF_FAILURE',e);return json({error:'خطای پردازش رمز در سرور',code:'AUTH_KDF_FAILURE',detail:String(e?.name||'Unknown')},503)}
   if(!valid)return json({error:'نام کاربری یا رمز عبور نامعتبر'},401);
   const sid=Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,'0')).join('');
   await env.DB.prepare('INSERT INTO sessions(id,user_id,expires_at) VALUES(?,?,?)').bind(await sha256(sid),account.id,Date.now()+28800000).run();
