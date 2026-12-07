@@ -136,7 +136,21 @@ async function refreshAuth(){
 }
 $('authOpen').onclick=()=>{$('authDialog').style.display='flex';$('authError').textContent='';$('authEmail').focus()};
 $('authClose').onclick=()=>{$('authDialog').style.display='none'};
-$('authForm').onsubmit=async e=>{e.preventDefault();const btn=$('authForm').querySelector('[type=submit]');btn.disabled=true;try{await cloudApi('/login',{method:'POST',body:JSON.stringify({email:$('authEmail').value,password:$('authPassword').value})});$('authPassword').value='';$('authDialog').style.display='none';await refreshAuth()}catch(error){$('authError').textContent=error.message}finally{btn.disabled=false}};
+$('authForm').onsubmit=async e=>{
+ e.preventDefault();const btn=$('authForm').querySelector('[type=submit]');btn.disabled=true;
+ $('authError').textContent='در حال بررسی امن رمز عبور…';
+ try{
+  const email=$('authEmail').value.trim().toLowerCase(),password=$('authPassword').value;
+  const challenge=await cloudApi('/login/challenge',{method:'POST',body:JSON.stringify({email})});
+  const enc=new TextEncoder();
+  const base=await crypto.subtle.importKey('raw',enc.encode(password),'PBKDF2',false,['deriveBits']);
+  const derived=new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',salt:enc.encode(challenge.salt),iterations:challenge.iterations,hash:'SHA-256'},base,256));
+  const hmac=await crypto.subtle.importKey('raw',derived,{name:'HMAC',hash:'SHA-256'},false,['sign']);
+  const proof=Array.from(new Uint8Array(await crypto.subtle.sign('HMAC',hmac,enc.encode(challenge.nonce))),b=>b.toString(16).padStart(2,'0')).join('');
+  await cloudApi('/login',{method:'POST',body:JSON.stringify({email,nonce:challenge.nonce,proof})});
+  $('authPassword').value='';$('authDialog').style.display='none';$('authError').textContent='';await refreshAuth();
+ }catch(error){$('authError').textContent=error.message}finally{btn.disabled=false}
+};
 $('authLogout').onclick=async()=>{try{await cloudApi('/logout',{method:'POST'})}catch(e){console.warn(e)}await refreshAuth()};
 refreshAuth();
 const cloudApi=async(path,options={})=>{const r=await fetch('/api'+path,{credentials:'same-origin',headers:{'content-type':'application/json'},...options});const j=await r.json();if(!r.ok)throw Error(j.error||'Cloudflare API error');return j};
