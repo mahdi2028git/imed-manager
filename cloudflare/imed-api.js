@@ -15,15 +15,30 @@ export async function api(request,env){
  const u=new URL(request.url);
  if(!u.pathname.startsWith('/api/'))return null;
  if(!env.DB)return json({error:'D1 binding unavailable'},503);
+ if(u.pathname==='/api/login/challenge'&&request.method==='POST'){
+  let p;try{p=await request.json()}catch{return json({error:'درخواست نامعتبر'},400)}
+  const email=str(p.email).toLowerCase();
+  if(!email||email.length>254)return json({error:'درخواست نامعتبر'},400);
+  const account=await env.DB.prepare('SELECT id,password_salt FROM users WHERE lower(email)=?').bind(email).first();
+  if(!account)return json({error:'نام کاربری یا رمز عبور نامعتبر'},401);
+  const nonce=hex(crypto.getRandomValues(new Uint8Array(32)));
+  await env.DB.prepare('DELETE FROM sessions WHERE expires_at<?').bind(Date.now()).run();
+  await env.DB.prepare('INSERT INTO sessions(id,user_id,expires_at) VALUES(?,?,?)').bind('challenge_'+nonce,account.id,Date.now()+300000).run();
+  return json({ok:true,salt:account.password_salt,nonce,iterations:310000});
+ }
  if(u.pathname==='/api/login'&&request.method==='POST'){
   let p;try{p=await request.json()}catch{return json({error:'درخواست نامعتبر'},400)}
-  const email=str(p.email).toLowerCase(),password=String(p.password||'');
-  if(email.length>254||password.length>256||!email||!password)return json({error:'نام کاربری یا رمز عبور نامعتبر'},401);
-  const account=await env.DB.prepare('SELECT id,password_hash,password_salt,role FROM users WHERE lower(email)=?').bind(email).first();
+  const email=str(p.email).toLowerCase(),nonce=str(p.nonce),proof=str(p.proof).toLowerCase();
+  if(!email||!/^([a-f0-9]{64})$/.test(nonce)||!/^([a-f0-9]{64})$/.test(proof))return json({error:'درخواست نامعتبر'},400);
+  const account=await env.DB.prepare('SELECT id,password_hash,role FROM users WHERE lower(email)=?').bind(email).first();
   if(!account)return json({error:'نام کاربری یا رمز عبور نامعتبر'},401);
-  let valid=false;try{valid=(await pbkdf(password,account.password_salt))===account.password_hash}catch(e){console.error('AUTH_KDF_FAILURE',e);return json({error:'خطای پردازش رمز در سرور',code:'AUTH_KDF_FAILURE',detail:String(e?.name||'Unknown')},503)}
-  if(!valid)return json({error:'نام کاربری یا رمز عبور نامعتبر'},401);
-  const sid=Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,'0')).join('');
+  const challenge=await env.DB.prepare('DELETE FROM sessions WHERE id=? AND user_id=? AND expires_at>? RETURNING id').bind('challenge_'+nonce,account.id,Date.now()).first();
+  if(!challenge)return json({error:'درخواست ورود منقضی شده؛ دوباره تلاش کنید'},401);
+  const key=await crypto.subtle.importKey('raw',Uint8Array.from(account.password_hash.match(/../g),h=>parseInt(h,16)),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+  const expected=hex(new Uint8Array(await crypto.subtle.sign('HMAC',key,new TextEncoder().encode(nonce))));
+  let diff=0;for(let i=0;i<64;i++)diff|=expected.charCodeAt(i)^proof.charCodeAt(i);
+  if(diff)return json({error:'نام کاربری یا رمز عبور نامعتبر'},401);
+  const sid=hex(crypto.getRandomValues(new Uint8Array(32)));
   await env.DB.prepare('INSERT INTO sessions(id,user_id,expires_at) VALUES(?,?,?)').bind(await sha256(sid),account.id,Date.now()+28800000).run();
   const response=json({ok:true,role:account.role});
   response.headers.set('set-cookie','imed_session='+sid+'; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=28800');
