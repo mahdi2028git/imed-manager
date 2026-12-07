@@ -4,9 +4,12 @@ const cookie=(request,name)=>request.headers.get('cookie')?.split(';').map(x=>x.
 async function actor(request,env){
  const sid=cookie(request,'imed_session');
  if(!sid||!/^[-_a-zA-Z0-9]{20,256}$/.test(sid))return null;
- return env.DB.prepare("SELECT u.id,u.role FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.id=? AND s.expires_at>?").bind(sid,Date.now()).first();
+ return env.DB.prepare("SELECT u.id,u.role FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.id=? AND s.expires_at>?").bind(await sha256(sid),Date.now()).first();
 }
 const str=x=>String(x??'').trim();
+const hex=a=>Array.from(a,x=>x.toString(16).padStart(2,'0')).join('');
+async function sha256(v){return hex(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(v))))}
+async function pbkdf(password,salt){const enc=new TextEncoder();const key=await crypto.subtle.importKey('raw',enc.encode(password),'PBKDF2',false,['deriveBits']);return hex(new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',salt:enc.encode(salt),iterations:310000,hash:'SHA-256'},key,256)))}
 const num=x=>{const raw=String(x??'').trim().replace(/[۰-۹]/g,c=>String('۰۱۲۳۴۵۶۷۸۹'.indexOf(c))).replace(/[٠-٩]/g,c=>String('٠١٢٣٤٥٦٧٨٩'.indexOf(c))).replace(/[,،\s]/g,'');if(!raw)return null;const n=Number(raw);return Number.isFinite(n)?n:null};
 export async function api(request,env){
  const u=new URL(request.url);
@@ -18,18 +21,17 @@ export async function api(request,env){
   if(email.length>254||password.length>256||!email||!password)return json({error:'نام کاربری یا رمز عبور نامعتبر'},401);
   const account=await env.DB.prepare('SELECT id,password_hash,password_salt,role FROM users WHERE lower(email)=?').bind(email).first();
   if(!account)return json({error:'نام کاربری یا رمز عبور نامعتبر'},401);
-  const digest=async value=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))),x=>x.toString(16).padStart(2,'0')).join('');
-  const valid=(await Promise.all([account.password_salt+password,password+account.password_salt,account.password_salt+':'+password,password+':'+account.password_salt].map(digest))).includes(account.password_hash);
+  const valid=(await pbkdf(password,account.password_salt))===account.password_hash;
   if(!valid)return json({error:'نام کاربری یا رمز عبور نامعتبر'},401);
   const sid=Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,'0')).join('');
-  await env.DB.prepare('INSERT INTO sessions(id,user_id,expires_at) VALUES(?,?,?)').bind(sid,account.id,Date.now()+7*86400000).run();
+  await env.DB.prepare('INSERT INTO sessions(id,user_id,expires_at) VALUES(?,?,?)').bind(await sha256(sid),account.id,Date.now()+28800000).run();
   const response=json({ok:true,role:account.role});
-  response.headers.set('set-cookie','imed_session='+sid+'; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=604800');
+  response.headers.set('set-cookie','imed_session='+sid+'; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=28800');
   return response;
  }
  if(u.pathname==='/api/logout'&&request.method==='POST'){
   const sid=cookie(request,'imed_session');
-  if(sid)await env.DB.prepare('DELETE FROM sessions WHERE id=?').bind(sid).run();
+  if(sid)await env.DB.prepare('DELETE FROM sessions WHERE id=?').bind(await sha256(sid)).run();
   const response=json({ok:true});response.headers.set('set-cookie','imed_session=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0');return response;
  }
  const user=await actor(request,env);
