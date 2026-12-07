@@ -15,6 +15,42 @@ export async function api(request,env){
  const u=new URL(request.url);
  if(!u.pathname.startsWith('/api/'))return null;
  if(!env.DB)return json({error:'D1 binding unavailable'},503);
+ if(u.pathname==='/api/password-reset/request'&&request.method==='POST'){
+  let p;try{p=await request.json()}catch{return json({error:'درخواست نامعتبر'},400)}
+  const email=str(p.email).toLowerCase();
+  if(!email||email.length>254)return json({error:'ایمیل نامعتبر'},400);
+  if(!env.RESET_EMAIL_API_KEY||!env.RESET_EMAIL_FROM)return json({error:'ارسال ایمیل بازیابی هنوز روی سرور پیکربندی نشده است.',code:'RESET_EMAIL_NOT_CONFIGURED'},503);
+  const account=await env.DB.prepare('SELECT id FROM users WHERE lower(email)=?').bind(email).first();
+  if(account){
+   const token=hex(crypto.getRandomValues(new Uint8Array(32)));
+   const key='reset_'+await sha256(token);
+   await env.DB.prepare("DELETE FROM sessions WHERE user_id=? AND id LIKE 'reset_%'").bind(account.id).run();
+   await env.DB.prepare('INSERT INTO sessions(id,user_id,expires_at) VALUES(?,?,?)').bind(key,account.id,Date.now()+900000).run();
+   const link=new URL('/',u.origin);link.searchParams.set('reset',token);
+   const response=await fetch('https://api.resend.com/emails',{method:'POST',headers:{'Authorization':'Bearer '+env.RESET_EMAIL_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({from:env.RESET_EMAIL_FROM,to:[email],subject:'بازیابی رمز IMED Manager',text:'برای تنظیم رمز جدید، این لینک را طی ۱۵ دقیقه باز کنید:\\n'+link.toString()})});
+   if(!response.ok){console.error('RESET_MAIL_SEND_FAILED',response.status);await env.DB.prepare('DELETE FROM sessions WHERE id=?').bind(key).run();return json({error:'ارسال ایمیل بازیابی با مشکل مواجه شد'},503)}
+  }
+  return json({ok:true,message:'اگر این ایمیل حساب داشته باشد، لینک بازیابی ارسال می‌شود.'});
+ }
+ if(u.pathname==='/api/password-reset/verify'&&request.method==='POST'){
+  let p;try{p=await request.json()}catch{return json({error:'درخواست نامعتبر'},400)}
+  const token=str(p.token);
+  if(!/^[a-f0-9]{64}$/.test(token))return json({error:'لینک بازیابی نامعتبر است'},400);
+  const row=await env.DB.prepare('SELECT u.password_salt FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.id=? AND s.expires_at>?').bind('reset_'+await sha256(token),Date.now()).first();
+  if(!row)return json({error:'لینک بازیابی منقضی یا استفاده شده است'},400);
+  return json({ok:true,salt:row.password_salt,iterations:310000});
+ }
+ if(u.pathname==='/api/password-reset/confirm'&&request.method==='POST'){
+  let p;try{p=await request.json()}catch{return json({error:'درخواست نامعتبر'},400)}
+  const token=str(p.token),hash=str(p.password_hash).toLowerCase();
+  if(!/^[a-f0-9]{64}$/.test(token)||!/^[a-f0-9]{64}$/.test(hash))return json({error:'درخواست نامعتبر'},400);
+  const key='reset_'+await sha256(token);
+  const row=await env.DB.prepare('DELETE FROM sessions WHERE id=? AND expires_at>? RETURNING user_id').bind(key,Date.now()).first();
+  if(!row)return json({error:'لینک بازیابی منقضی یا استفاده شده است'},400);
+  await env.DB.prepare('UPDATE users SET password_hash=? WHERE id=?').bind(hash,row.user_id).run();
+  await env.DB.prepare('DELETE FROM sessions WHERE user_id=?').bind(row.user_id).run();
+  return json({ok:true,message:'رمز عبور تغییر کرد. اکنون وارد شوید.'});
+ }
  if(u.pathname==='/api/login/challenge'&&request.method==='POST'){
   let p;try{p=await request.json()}catch{return json({error:'درخواست نامعتبر'},400)}
   const email=str(p.email).toLowerCase();
