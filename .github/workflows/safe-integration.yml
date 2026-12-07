@@ -1,0 +1,47 @@
+name: IMED safe integration checks
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate conflict markers and two-file import contract
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          for p in Path('.').rglob('*'):
+              if not p.is_file() or '.git' in p.parts or p.suffix not in ('.js','.html','.css','.json','.md','.yml','.yaml'): continue
+              t=p.read_text(encoding='utf-8',errors='replace')
+              if re.search(r'^(<<<<<<< |=======\s*$|>>>>>>> )',t,re.M): raise SystemExit(f'Unresolved conflict marker: {p}')
+          html=Path('index.html').read_text(encoding='utf-8')
+          inputs=re.findall(r'<input\s+type="file"[^>]*>',html)
+          assert len(inputs)==2, f'Expected exactly two upload inputs, got {len(inputs)}'
+          assert 'id="salesFile"' in html and 'id="stockFile"' in html
+          assert 'function parseFactors(wb)' in html
+          assert 'SALES' in html and 'STORE' in html
+          assert 'id="inboundFile"' not in html
+          sw=Path('sw.js').read_text(encoding='utf-8')
+          assert 'caches.delete(key)' in sw
+          print('Import and cache contract OK')
+          PY
+      - name: Check inline JavaScript syntax
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          html=Path('index.html').read_text(encoding='utf-8')
+          scripts=re.findall(r'<script(?:\s[^>]*)?>(.*?)</script>',html,re.S|re.I)
+          Path('/tmp/imed-inline.js').write_text('\n'.join(scripts),encoding='utf-8')
+          PY
+          node --check /tmp/imed-inline.js
+          node --check sw.js
