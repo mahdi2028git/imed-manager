@@ -15,6 +15,43 @@ export async function api(request,env){
  const u=new URL(request.url);
  if(!u.pathname.startsWith('/api/'))return null;
  if(!env.DB)return json({error:'D1 binding unavailable'},503);
+ // Invitation registration: only an authenticated administrator can issue an invite.
+ if(u.pathname==='/api/admin/users'&&request.method==='GET'){
+  const admin=await actor(request,env);
+  if(!admin||admin.role!=='admin')return json({error:'دسترسی مدیر لازم است'},403);
+  const rows=await env.DB.prepare('SELECT id,email,role,created_at FROM users ORDER BY id').all();
+  return json({ok:true,users:rows.results});
+ }
+ if(u.pathname==='/api/admin/invitations'&&request.method==='POST'){
+  const admin=await actor(request,env);
+  if(!admin||admin.role!=='admin')return json({error:'دسترسی مدیر لازم است'},403);
+  let p;try{p=await request.json()}catch{return json({error:'درخواست نامعتبر'},400)}
+  const email=str(p.email).toLowerCase(),role=p.role==='viewer'?'viewer':'admin';
+  if(!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)||email.length>254)return json({error:'ایمیل نامعتبر'},400);
+  const exists=await env.DB.prepare('SELECT id FROM users WHERE lower(email)=?').bind(email).first();
+  if(exists)return json({error:'این کاربر قبلاً ثبت شده است'},409);
+  const token=hex(crypto.getRandomValues(new Uint8Array(32)));
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS user_invitations(token_hash TEXT PRIMARY KEY,email TEXT NOT NULL,role TEXT NOT NULL,expires_at INTEGER NOT NULL,created_by INTEGER NOT NULL)").run();
+  await env.DB.prepare('INSERT INTO user_invitations(token_hash,email,role,expires_at,created_by) VALUES(?,?,?,?,?)').bind(await sha256(token),email,role,Date.now()+900000,admin.id).run();
+  const url=new URL('/',u.origin);url.searchParams.set('invite',token);
+  return json({ok:true,url:url.toString(),expires_in_seconds:900});
+ }
+ if(u.pathname==='/api/invitations/verify'&&request.method==='POST'){
+  let p;try{p=await request.json()}catch{return json({error:'درخواست نامعتبر'},400)}
+  if(!/^[a-f0-9]{64}$/.test(str(p.token)))return json({error:'لینک نامعتبر'},400);
+  const row=await env.DB.prepare('SELECT email,role FROM user_invitations WHERE token_hash=? AND expires_at>?').bind(await sha256(p.token),Date.now()).first().catch(()=>null);
+  return row?json({ok:true,email:row.email,role:row.role}):json({error:'لینک منقضی یا استفاده شده است'},404);
+ }
+ if(u.pathname==='/api/invitations/accept'&&request.method==='POST'){
+  let p;try{p=await request.json()}catch{return json({error:'درخواست نامعتبر'},400)}
+  const token=str(p.token),hash=str(p.password_hash).toLowerCase(),salt=str(p.password_salt);
+  if(!/^[a-f0-9]{64}$/.test(token)||!/^[a-f0-9]{64}$/.test(hash)||!/^[a-f0-9]{32,128}$/.test(salt))return json({error:'داده نامعتبر'},400);
+  const key=await sha256(token);
+  const invitation=await env.DB.prepare('DELETE FROM user_invitations WHERE token_hash=? AND expires_at>? RETURNING email,role').bind(key,Date.now()).first().catch(()=>null);
+  if(!invitation)return json({error:'لینک منقضی یا استفاده شده است'},404);
+  await env.DB.prepare('INSERT INTO users(email,password_hash,password_salt,role) VALUES(?,?,?,?)').bind(invitation.email,hash,salt,invitation.role).run();
+  return json({ok:true});
+ }
  if(u.pathname==='/api/password-reset/request'&&request.method==='POST'){
   let p;try{p=await request.json()}catch{return json({error:'درخواست نامعتبر'},400)}
   const email=str(p.email).toLowerCase();
