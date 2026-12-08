@@ -33,7 +33,7 @@ export async function api(request,env){
   const token=hex(crypto.getRandomValues(new Uint8Array(32)));
   await env.DB.prepare("CREATE TABLE IF NOT EXISTS user_invitations(token_hash TEXT PRIMARY KEY,email TEXT NOT NULL,role TEXT NOT NULL,expires_at INTEGER NOT NULL,created_by INTEGER NOT NULL)").run();
   await env.DB.prepare('INSERT INTO user_invitations(token_hash,email,role,expires_at,created_by) VALUES(?,?,?,?,?)').bind(await sha256(token),email,role,Date.now()+900000,admin.id).run();
-  const url=new URL('/',u.origin);url.searchParams.set('invite',token);
+  const url=new URL('/users.html',u.origin);url.searchParams.set('invite',token);
   return json({ok:true,url:url.toString(),expires_in_seconds:900});
  }
  if(u.pathname==='/api/invitations/verify'&&request.method==='POST'){
