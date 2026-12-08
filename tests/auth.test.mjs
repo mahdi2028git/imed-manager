@@ -1,0 +1,21 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+
+const source=await readFile(new URL('../cloudflare/imed-api.js',import.meta.url),'utf8');
+const {api}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
+const db={prepare(sql){return {bind(){return this},async first(){return null},async all(){return {results:[]}},async run(){return {success:true}}}}};
+const call=(path,body,env={DB:db},method='POST')=>api(new Request('https://example.com'+path,{method,headers:{'content-type':'application/json'},...(method==='POST'?{body:JSON.stringify(body)}:{})}),env);
+test('missing database returns 503',async()=>assert.equal((await call('/api/session',{},{})).status,503));
+test('unauthenticated session returns 401',async()=>assert.equal((await call('/api/session',{}, {DB:db},'GET')).status,401));
+test('unauthenticated admin user listing is forbidden',async()=>assert.equal((await call('/api/admin/users',{}, {DB:db},'GET')).status,403));
+test('unauthenticated invitations cannot be created',async()=>assert.equal((await call('/api/admin/invitations',{email:'test@example.com'})).status,403));
+test('invalid reset email is rejected',async()=>assert.equal((await call('/api/password-reset/request',{email:'not-an-email'})).status,400));
+test('missing reset email is rejected',async()=>assert.equal((await call('/api/password-reset/request',{})).status,400));
+test('reset without configured mail returns 503',async()=>assert.equal((await call('/api/password-reset/request',{email:'test@example.com'})).status,503));
+test('invalid reset token rejected',async()=>assert.equal((await call('/api/password-reset/verify',{token:'bad'})).status,400));
+test('invalid reset confirmation rejected',async()=>assert.equal((await call('/api/password-reset/confirm',{token:'bad',password_hash:'bad'})).status,400));
+test('invalid invitation token rejected',async()=>assert.equal((await call('/api/invitations/verify',{token:'bad'})).status,400));
+test('invalid login challenge input rejected',async()=>assert.equal((await call('/api/login/challenge',{})).status,400));
+test('invalid login proof rejected',async()=>assert.equal((await call('/api/login',{email:'a@example.com',nonce:'bad',proof:'bad'})).status,400));
+test('unknown route returns 401 without a session',async()=>assert.equal((await call('/api/not-a-route',{})).status,401));
