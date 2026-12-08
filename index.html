@@ -247,8 +247,8 @@ function renderTree(){
   const inbound=treeCandidates(stock,treeCache.inbound),allSales=treeCandidates(stock,treeCache.sales);
   // Sepidar dates only: stock.get('date') is code creation and must never filter a sale.
   // With no verified inbound receipt, sales remain candidates, NOT FIFO allocations.
-  const inboundDates=inbound.map(x=>dt(x.rec.r.get('date'))).filter(x=>/^\\d{8}$/.test(x));
-  const sales=allSales.filter(x=>{const saleDate=dt(x.rec.r.get('date'));return !inboundDates.length||!/^\\d{8}$/.test(saleDate)||inboundDates.some(d=>d<=saleDate)});
+  const inboundDates=inbound.map(x=>dt(x.rec.r.get('date'))).filter(x=>/^\d{8}$/.test(x));
+  const sales=allSales.filter(x=>{const saleDate=dt(x.rec.r.get('date'));return !inboundDates.length||!/^\d{8}$/.test(saleDate)||inboundDates.some(d=>d<=saleDate)});
   const irc=stock.get('irc')||'IRC نامشخص',inv=stock.get('inventory')||'بدون کد';
   return '<details><summary>انبار '+esc(inv)+' · IRC '+esc(irc)+' · مانده '+esc(stock.get('qty'))+' · '+inbound.length+' ورود / '+sales.length+' فروش احتمالی</summary><div style="padding:8px"><b>رسیدهای سپیدار (تاریخ واقعی)</b>'+(inbound.map(treeRowHtml).join('')||'<p class="warn">رسید مرتبط پیدا نشد</p>')+'<b>فاکتورهای فروش سپیدار (تاریخ واقعی)</b>'+(sales.map(treeRowHtml).join('')||'<p class="warn">فروش مرتبط پیدا نشد</p>')+'<p class="muted">این شاخه‌ها صرفاً کاندیدا هستند؛ تخصیص FIFO یا قابل ثبت بودن XML را اثبات نمی‌کنند. تاریخ ایجاد کد مجازی در فیلتر زمانی دخالت ندارد.</p></div></details>'
  }).join(''));
