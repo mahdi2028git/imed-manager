@@ -175,7 +175,9 @@ $('authForm').onsubmit=async e=>{
   const hmac=await crypto.subtle.importKey('raw',derived,{name:'HMAC',hash:'SHA-256'},false,['sign']);
   const proof=Array.from(new Uint8Array(await crypto.subtle.sign('HMAC',hmac,enc.encode(challenge.nonce))),b=>b.toString(16).padStart(2,'0')).join('');
   await cloudApi('/login',{method:'POST',body:JSON.stringify({email,nonce:challenge.nonce,proof})});
-  $('authPassword').value='';$('authDialog').style.display='none';$('authError').textContent='';await refreshAuth();
+  const verified=await refreshAuth();
+  if(!verified)throw Error('ورود ثبت شد اما نشست تأیید نشد؛ کوکی و اتصال را بررسی کنید.');
+  $('authPassword').value='';$('authDialog').style.display='none';$('authError').textContent='';
  }catch(error){$('authError').textContent=error.message}finally{btn.disabled=false}
 };
 const resetToken=new URL(location.href).searchParams.get('reset');
@@ -191,7 +193,21 @@ $('resetRequestForm').onsubmit=async e=>{e.preventDefault();const btn=e.target.q
 $('resetConfirmForm').onsubmit=async e=>{e.preventDefault();const btn=e.target.querySelector('button');if($('resetNewPassword').value!==$('resetRepeatPassword').value){$('resetStatus').style.display='block';$('resetStatus').textContent='تکرار رمز مطابقت ندارد';return}btn.disabled=true;try{const v=await cloudApi('/password-reset/verify',{method:'POST',body:JSON.stringify({token:resetToken})});const enc=new TextEncoder();const k=await crypto.subtle.importKey('raw',enc.encode($('resetNewPassword').value),'PBKDF2',false,['deriveBits']);const hash=Array.from(new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',salt:enc.encode(v.salt),iterations:v.iterations,hash:'SHA-256'},k,256)),x=>x.toString(16).padStart(2,'0')).join('');const result=await cloudApi('/password-reset/confirm',{method:'POST',body:JSON.stringify({token:resetToken,password_hash:hash})});$('resetConfirmForm').style.display='none';$('resetStatus').style.display='block';$('resetStatus').textContent=result.message;history.replaceState(null,'',location.pathname);$('resetNewPassword').value='';$('resetRepeatPassword').value=''}catch(error){$('resetStatus').style.display='block';$('resetStatus').textContent=error.message}finally{btn.disabled=false}};
 if(resetToken)showReset(resetToken);
 $('authLogout').onclick=async()=>{try{await cloudApi('/logout',{method:'POST'})}catch(e){console.warn(e)}await refreshAuth()};
-const cloudApi=async(path,options={})=>{const r=await fetch('/api'+path,{credentials:'same-origin',headers:{'content-type':'application/json'},...options});const j=await r.json();if(!r.ok)throw Error(j.error||'Cloudflare API error');return j};
+const cloudApi=async(path,options={})=>{
+ const controller=new AbortController();
+ const timeout=setTimeout(()=>controller.abort(),20000);
+ try{
+  const r=await fetch('/api'+path,{credentials:'same-origin',headers:{'content-type':'application/json'},...options,signal:controller.signal});
+  const body=await r.text();
+  let j;
+  try{j=JSON.parse(body)}catch{throw Error('پاسخ نامعتبر از سرور (HTTP '+r.status+'): '+body.slice(0,120))}
+  if(!r.ok)throw Error(j.error||'خطای سرور HTTP '+r.status);
+  return j;
+ }catch(error){
+  if(error.name==='AbortError')throw Error('مهلت پاسخ سرور تمام شد (۲۰ ثانیه). اتصال یا Cloudflare را بررسی کنید.');
+  throw error;
+ }finally{clearTimeout(timeout)}
+};
 refreshAuth();
 const bytesToBase64=bytes=>{let str='';for(let i=0;i<bytes.length;i+=8192)str+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(str)};
 const base64ToBytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
