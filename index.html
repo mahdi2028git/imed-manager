@@ -241,7 +241,7 @@ function treeRowHtml(m){const r=m.rec.r;return '<div class="small" style="paddin
 function renderTree(){
  const el=$('treeResults');if(!treeCache){el.innerHTML='';return}
  const q=treeNorm($('treeSearch').value);
- const rows=state.stock.filter(r=>!q||treeNorm(treeFields(r).map(f=>f.value).join(' ')).includes(q)).sort((a,b)=>dt(a.get('date')).localeCompare(dt(b.get('date')))||norm(a.get('inventory')).localeCompare(norm(b.get('inventory')))||a.row-b.row);
+ const rows=state.stock.filter(r=>!q||treeNorm(treeFields(r).map(f=>f.value).join(' ')).includes(q)).sort((a,b)=>dt(a.get('date')).localeCompare(dt(b.get('date')))||(Number(norm(a.get('inventory')))||0)-(Number(norm(b.get('inventory')))||0)||a.row-b.row);
  const chunk=rows.slice(treeOffset,treeOffset+20);
  el.insertAdjacentHTML('beforeend',chunk.map(stock=>{
   const inbound=treeCandidates(stock,treeCache.inbound).sort((a,b)=>dt(a.rec.r.get('date')).localeCompare(dt(b.rec.r.get('date')))||norm(a.rec.r.get('invoice')).localeCompare(norm(b.rec.r.get('invoice')))||a.rec.r.row-b.rec.r.row),allSales=treeCandidates(stock,treeCache.sales).sort((a,b)=>dt(a.rec.r.get('date')).localeCompare(dt(b.rec.r.get('date')))||norm(a.rec.r.get('invoice')).localeCompare(norm(b.rec.r.get('invoice')))||a.rec.r.row-b.rec.r.row);
