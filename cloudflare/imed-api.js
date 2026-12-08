@@ -26,8 +26,8 @@ export async function api(request,env){
   const admin=await actor(request,env);
   if(!admin||admin.role!=='admin')return json({error:'دسترسی مدیر لازم است'},403);
   let p;try{p=await request.json()}catch{return json({error:'درخواست نامعتبر'},400)}
-  const email=str(p.email).toLowerCase(),role=p.role==='viewer'?'viewer':'admin';
-  if(!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)||email.length>254)return json({error:'ایمیل نامعتبر'},400);
+  const email=str(p.email).toLowerCase(),role=p.role==='admin'?'admin':'viewer';
+  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>254)return json({error:'ایمیل نامعتبر'},400);
   const exists=await env.DB.prepare('SELECT id FROM users WHERE lower(email)=?').bind(email).first();
   if(exists)return json({error:'این کاربر قبلاً ثبت شده است'},409);
   const token=hex(crypto.getRandomValues(new Uint8Array(32)));
@@ -55,7 +55,7 @@ export async function api(request,env){
  if(u.pathname==='/api/password-reset/request'&&request.method==='POST'){
   let p;try{p=await request.json()}catch{return json({error:'درخواست نامعتبر'},400)}
   const email=str(p.email).toLowerCase();
-  if(!email||email.length>254)return json({error:'ایمیل نامعتبر'},400);
+  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>254)return json({error:'ایمیل نامعتبر'},400);
   if(!env.RESET_EMAIL_API_KEY||!env.RESET_EMAIL_FROM)return json({error:'ارسال ایمیل بازیابی هنوز روی سرور پیکربندی نشده است.',code:'RESET_EMAIL_NOT_CONFIGURED'},503);
   const account=await env.DB.prepare('SELECT id FROM users WHERE lower(email)=?').bind(email).first();
   if(account){
