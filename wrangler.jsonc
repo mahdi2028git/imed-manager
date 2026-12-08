@@ -1,0 +1,17 @@
+{
+  "name": "imed-manager-site",
+  "main": "backend/src/index.js",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": "./frontend/public",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*", "/health"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "imed-manager-v3-db",
+      "database_id": "d4a10abd-81e7-4038-95ee-03267b3f209f"
+    }
+  ]
+}
