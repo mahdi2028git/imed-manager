@@ -37,9 +37,12 @@ export async function readGraph(db) {
       allocation.push({_id:p.i,stock_id:root._id,inventory_code:root.inventory_code,irc:root.irc,receipt_id:r._id,purchase_no:r.document_no,purchase_date:r.date,product_code:r.product_code,sale_line_id:s._id,invoice_no:s.document_no,invoice_date:s.date,customer:s.counterparty,receiver_code:p.rc,qty,unit_price_rial:s.unit_price_rial,status:'proposed',live_validation:'تأیید زنده آیمد انجام نشده'});
     }
   }
+  let derivedCorrections=0;
   for(const root of stock) {
-    const used=usage.get(String(root._id))||0;
-    if(used>Number(root.remaining)||used!==Number(root.allocated)||Number(root.remaining)-used!==Number(root.projected_remaining)) throw new Error('Stock allocation inconsistent');
+    const used=usage.get(String(root._id))||0, remaining=Number(root.remaining);
+    if(!Number.isSafeInteger(remaining)||remaining<=0||used>remaining)throw new Error('Stock allocation exceeds current remaining');
+    if(used!==Number(root.allocated)||remaining-used!==Number(root.projected_remaining))derivedCorrections++;
+    root.allocated=used;root.projected_remaining=remaining-used;
   }
   const inboundIds=new Set(inbound.map(x=>String(x._id)));
   const inbound_by_stock=Object.create(null);
@@ -49,7 +52,7 @@ export async function readGraph(db) {
   }
   const after=await db.collection('matching_rules').findOne({_id:'active_release'});
   if(!after||after.run_id!==active.run_id)throw new Error('Report changed during read');
-  return {source:'live',summary:{snapshot:active.snapshot,run_id:active.run_id,selected_result:active.selected_result},stock,allocation,invoice:invoices,inbound_by_stock,inbound_documents:inbound};
+  return {source:'live',derivedCorrections,summary:{snapshot:active.snapshot,run_id:active.run_id,selected_result:active.selected_result},stock,allocation,invoice:invoices,inbound_by_stock,inbound_documents:inbound};
 }
 
 export default {async fetch(request,env) {
