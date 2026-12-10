@@ -1,0 +1,4 @@
+# IMED receiver coding reference
+Recovered sources: SaleXMLReceiverListCoding(2).xlsx (88,036 distinct records, SHA256 960d40e4dbc76bcca8d1c7eaac9041479e016a9f9606affbdb8f5ce10bff346f); ToziTypeReport (2).xls (11 types, SHA256 8441ee831f309a32134542ab75a9a0a6903f2c46db77de1c5decbed06bc895f5).
+75,068 active; 12,968 inactive; 19 replacement references. Operational copy excludes national identifiers, license-holder personal fields and GLN; original preserved privately in IMED Manager / Receiver Coding. Public Git contains schema and import logic only.
+Nature-to-type candidate mappings (inferred by label, not live authorization): medical center=2, lab=4, dentist=5, pharmacy=6. Unresolved nature remains null; do not default TypeID in XML. Exclude inactive, replacement and blank names; require a unique verified identity, no substitution of unrelated receiver. This source is a historical snapshot, not live IMED validation.
