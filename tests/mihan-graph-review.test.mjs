@@ -3,19 +3,23 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 const source=readFileSync(new URL('../cloudflare/mihan-graph.js',import.meta.url),'utf8')
 const end=/init\(\);window\.MihanGraph=\{refresh\};\s*\}\)\(\);\s*$/
-function load(){assert.match(source,end);return new Function('return '+source.replace(end,'return {graphDateOverrides,graphSupplyLists,graphSupplyCheck,graphSupplyParse,graphWorkingReport,graphXmlSplit,graphXmlSerialize};})();'))()}
+function load(){assert.match(source,end);return new Function('return '+source.replace(end,'return {graphDateOverrides,graphWorkingReport,graphXmlSplit,graphXmlSerialize,computeMatchCycle};})();'))()}
 test('graph date override is an isolated working copy, and original date remains unchanged',()=>{
  const a=load(),data={inbound_documents:[{_id:'d',document_no:'doc',distribution_date:'1405/01/01'}]};
  a.graphDateOverrides.set('d',{date:'1405/01/02',original:'1405/01/01',document:'doc'});
  assert.equal(a.graphWorkingReport(data).inbound_documents[0].distribution_date,'1405/01/02');
  assert.equal(data.inbound_documents[0].distribution_date,'1405/01/01');
 })
-test('supply list checks actual IRC and receiver nature without fabricating permission',()=>{
- const a=load(),irc='1234567890123456',data={receiver_reference:{'1':{nature:'داروخانه'}}};
- a.graphSupplyLists.set('pharmacy',{ircs:a.graphSupplyParse('IRC,Name\n'+irc+',Test'),name:'test.csv'});
- assert.equal(a.graphSupplyCheck(data,{irc},'1').state,'listed');
- assert.equal(a.graphSupplyCheck(data,{irc:'1111111111111111'},'1').state,'not-listed');
- assert.equal(a.graphSupplyCheck(data,{irc},'2').state,'unknown');
+test('TypeID is selected from active receiver coding only for XML',()=>{
+ const a=load(),irc='1234567890123456';
+ const stock=[{inventory_code:'123',irc,remaining:100}];
+ const row={sale_line_id:'s1',stock_id:'st1',receipt_id:'r1',invoice_no:'1405_1',invoice_date:'1405/01/01',irc,inventory_code:'123',unit_price_rial:100,qty:1,customer:'داروخانه الف'};
+ const ref={types:[{type_id:'6'}],receivers:[{receiver_code:'99',name:row.customer,status:'فعال',eligible_reference:1,type_id_candidate:'6'}]};
+ const good=a.computeMatchCycle({stock,allocation:[row]},ref).invoices[0];
+ assert.equal(good.ready,true);assert.equal(good.rows[0].fields.TypeID,'6');
+ const bad=a.computeMatchCycle({stock,allocation:[row]},{types:ref.types,receivers:[]}).invoices[0];
+ assert.equal(bad.ready,false);assert.equal(bad.rows[0].fields.TypeID,'');
+ assert.doesNotMatch(source,/graphSupply|فهرست مجاز عرضه/);
 })
 test('two XML groups are invoice-disjoint and preserve fiscal invoice numbers',()=>{
  const a=load(),irc='1234567890123456';
@@ -29,12 +33,11 @@ test('two XML groups are invoice-disjoint and preserve fiscal invoice numbers',(
  assert.match(a.graphXmlSerialize(bad,true),/فقط بررسی/);
  assert.doesNotMatch(a.graphXmlSerialize(good,false),/1398_2/);
 })
-test('XML export does not use temporary graph dates or uploaded supply lists',()=>{
+test('XML export uses original report and graph-only dates do not alter XML',()=>{
  assert.match(source,/const base=liveReport\|\|storedReport/);
- assert.match(source,/graphSupplyLists\.clear\(\);try\{full=buildAllStockGraph/);
- assert.match(source,/finally\{for\(const \[k,v\] of savedLists\)graphSupplyLists\.set/);
+ assert.match(source,/const full=buildAllStockGraph\(base,/);
+ assert.doesNotMatch(source,/graphSupply/);
 })
-
 
 test('eight-file planning preserves whole invoices and separates review risk',()=>{
  const a=new Function('return '+source.replace(end,'return {graphXmlBatchPlan};})();'))()
