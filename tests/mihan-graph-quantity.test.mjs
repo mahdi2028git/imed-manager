@@ -198,3 +198,21 @@ test('matching quantities on unselected alternative IMED document do not create 
  assert.ok(alt);
  assert.equal(alt.classes,'alternative');
 });
+
+test('virtual inventory root always uses the blue Cytoscape style, after all green states',()=>{
+ const strong=source.indexOf("{selector:'node.perfect'");
+ const blue=source.lastIndexOf("{selector:'node[kind = \"stock\"],node[kind = \"stockzero\"]'");
+ assert.ok(strong>0&&blue>strong,'blue root style must override green status');
+ assert.ok(source.slice(blue,blue+220).includes("'background-color':'#bfdbfe'"));
+ assert.ok(source.slice(blue,blue+220).includes("'border-color':'#2563eb'"));
+});
+test('canvas renders even completed green stock roots blue, while leaving edges green',()=>{
+ assert.ok(source.includes("const rootStock=d.kind==='stock'||d.kind==='stockzero'"));
+ assert.ok(source.includes("ctx.fillStyle=rootStock?'#bfdbfe'"));
+ assert.ok(source.includes("ctx.strokeStyle=rootStock?(warn?'#b91c1c':'#2563eb')"));
+ assert.ok(source.includes("e.classes==='perfect'?'#066e37'"),'matched edges stay dark green');
+});
+test('inventory with an issue remains blue with a red warning border',()=>{
+ assert.ok(source.includes("node[kind = \"stock\"][issueCount > 0],node[kind = \"stockzero\"][issueCount > 0]"));
+ assert.ok(source.includes("'background-color':'#bfdbfe','border-color':'#b91c1c'"));
+});
