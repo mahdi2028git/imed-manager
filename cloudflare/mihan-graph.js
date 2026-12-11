@@ -2131,6 +2131,33 @@ function renderStockDiagrams(){
  const prev=stockViewButton('قبلی',()=>{stockDiagramPage--;draw();}),next=stockViewButton('بعدی',()=>{stockDiagramPage++;draw();});prev.disabled=stockDiagramPage===1;next.disabled=stockDiagramPage===total;pages.append(prev,el('span',fa(stockDiagramPage)+' / '+fa(total)),next);}
  search.oninput=()=>{stockDiagramSearch=search.value;stockDiagramPage=1;draw();};draw();E('graphStatus').textContent='درخت مستقل هر انبار؛ فقط مانده‌های مثبت.';E('graphDetails').replaceChildren(el('p','برای مشاهده اطلاعات سند روی درخت و سپس روی گره مورد نظر بزنید.'));
 }
+function installStockDiagramGestures(viewport,svg,setZoom,getZoom){
+ viewport.style.touchAction='none';viewport.style.overscrollBehavior='contain';viewport.style.cursor='grab';viewport.style.userSelect='none';
+ const points=new Map();let start=null,pinch=null,dragged=false,blockClickUntil=0;
+ const xy=e=>({x:e.clientX,y:e.clientY});
+ const mid=()=>{const [a,b]=[...points.values()];return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,d:Math.hypot(a.x-b.x,a.y-b.y)};};
+ const anchor=(x,y)=>{const rect=svg.getBoundingClientRect(),z=getZoom();return {x:(x-rect.left)/z,y:(y-rect.top)/z};};
+ const zoomAt=(zoom,at,x,y)=>{setZoom(Math.max(.05,Math.min(2.5,zoom)));const rect=svg.getBoundingClientRect(),z=getZoom();viewport.scrollLeft+=rect.left+at.x*z-x;viewport.scrollTop+=rect.top+at.y*z-y;};
+ const capture=id=>{try{viewport.setPointerCapture(id)}catch{}};
+ viewport.addEventListener('pointerdown',e=>{
+  if(e.pointerType==='mouse'&&e.button!==0)return;
+  if(points.size>=2)return;points.set(e.pointerId,xy(e));
+  if(points.size===1){dragged=false;start={...xy(e),left:viewport.scrollLeft,top:viewport.scrollTop};pinch=null;}
+  else{const m=mid();pinch={d:Math.max(1,m.d),zoom:getZoom(),at:anchor(m.x,m.y)};dragged=true;for(const id of points.keys())capture(id);viewport.style.cursor='grabbing';}
+ });
+ viewport.addEventListener('pointermove',e=>{
+  if(!points.has(e.pointerId))return;points.set(e.pointerId,xy(e));
+  if(points.size===2&&pinch){const m=mid();zoomAt(pinch.zoom*m.d/pinch.d,pinch.at,m.x,m.y);if(e.cancelable)e.preventDefault();return;}
+  if(!start)return;const dx=e.clientX-start.x,dy=e.clientY-start.y;
+  if(!dragged&&Math.hypot(dx,dy)<6)return;
+  if(!dragged){dragged=true;capture(e.pointerId);}viewport.style.cursor='grabbing';viewport.scrollLeft=start.left-dx;viewport.scrollTop=start.top-dy;if(e.cancelable)e.preventDefault();
+ });
+ const end=e=>{if(!points.has(e.pointerId))return;points.delete(e.pointerId);if(dragged)blockClickUntil=Date.now()+350;pinch=null;if(points.size===1){const p=[...points.values()][0];start={...p,left:viewport.scrollLeft,top:viewport.scrollTop};}else{start=null;viewport.style.cursor='grab';}};
+ for(const type of ['pointerup','pointercancel','lostpointercapture'])viewport.addEventListener(type,end);
+ viewport.addEventListener('pointerleave',e=>{if(!dragged&&points.size===1)end(e);});
+ viewport.addEventListener('click',e=>{if(Date.now()<blockClickUntil){e.preventDefault();e.stopImmediatePropagation();}},true);
+ viewport.addEventListener('wheel',e=>{if(!e.ctrlKey&&!e.metaKey)return;e.preventDefault();zoomAt(getZoom()*Math.exp(-e.deltaY*.002),anchor(e.clientX,e.clientY),e.clientX,e.clientY);},{passive:false});
+}
 function renderSingleStockDiagram(){
  const s=allRoots.find(r=>String(r._id)===selected&&Number(r.remaining)>0);if(!s){overview=true;renderStockDiagrams();return;}const host=stockDiagramShell();if(!host)return;
  const {part,audit}=stockDiagramPart(s);graphData=part;
@@ -2138,7 +2165,7 @@ function renderSingleStockDiagram(){
  const controls=el('div');controls.className='msc-controls';const viewport=el('div');viewport.className='msd-viewport';const svg=stockDiagramSvg(part,s,false,id=>showDetails(id));
  const w=Number(svg.dataset.width),height=Number(svg.dataset.height);const scale=()=>{svg.style.width=Math.round(w*stockDiagramZoom)+'px';svg.style.height=Math.round(height*stockDiagramZoom)+'px';};
  stockDiagramZoom=1;controls.append(stockViewButton('همه انبارها',()=>{overview=true;selectedNode='overview:root';if(E('graphOverview'))E('graphOverview').textContent='نمای تک‌کد انبار';render();}),stockViewButton('بزرگ +',()=>{stockDiagramZoom=Math.min(2.5,stockDiagramZoom*1.25);scale();}),stockViewButton('کوچک −',()=>{stockDiagramZoom=Math.max(.15,stockDiagramZoom/1.25);scale();}),stockViewButton('نمای کامل',()=>{stockDiagramZoom=Math.min(1,Math.max(.05,(viewport.clientWidth-24)/w));scale();}));
- top.append(title,controls);host.append(top,el('p','فلش سبز: تطبیق پیشنهادی | خط‌چین: مسیر جایگزین | حاشیه قرمز: هشدار؛ نه تأیید آیمد.'),viewport);viewport.append(svg);scale();E('graphStatus').textContent=fa(audit.count)+' هشدار در این انبار؛ مسیرها پیشنهادی‌اند.';showDetails('stock');
+ top.append(title,controls);host.append(top,el('p','با کشیدن نمودار جابه‌جا شوید و با دو انگشت بزرگ‌نمایی کنید. فلش سبز: تطبیق پیشنهادی | خط‌چین: مسیر جایگزین | حاشیه قرمز: هشدار؛ نه تأیید آیمد.'),viewport);viewport.append(svg);scale();installStockDiagramGestures(viewport,svg,z=>{stockDiagramZoom=z;scale();},()=>stockDiagramZoom);E('graphStatus').textContent=fa(audit.count)+' هشدار در این انبار؛ مسیرها پیشنهادی‌اند.';showDetails('stock');
 }
 function render(){if(overview)renderStockDiagrams();else renderSingleStockDiagram();}
 function renderLegacy(){if(overview){renderOverview();return;}
