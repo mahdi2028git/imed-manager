@@ -335,7 +335,7 @@ function layout(){
   cy.resize();
   const nodes=graphData.elements.filter(e=>e.group==='nodes');
   const children=new Map(nodes.map(n=>[n.data.id,[]])),positions=new Map();
-  for(const edge of graphData.elements.filter(e=>e.group==='edges')){
+  for(const edge of graphData.elements.filter(e=>e.group==='edges'&&e.classes!=='alternative-link')){
     if(children.has(edge.data.source))children.get(edge.data.source).push(edge.data.target);
   }
   let leaf=0;
@@ -401,7 +401,7 @@ function layoutAllStocks(){
   if(!cy||!graphData?.roots?.length)return;
   const children=new Map(),kinds=new Map(),positions=new Map();
   for(const e of graphData.elements)if(e.group==='nodes'){children.set(e.data.id,[]);kinds.set(e.data.id,e.data.kind)}
-  for(const e of graphData.elements)if(e.group==='edges')children.get(e.data.source)?.push(e.data.target);
+  for(const e of graphData.elements)if(e.group==='edges'&&e.classes!=='alternative-link')children.get(e.data.source)?.push(e.data.target);
   const x={stock:1360,stockzero:1360,review:1360,inbound:1030,receipt:700,sale:370};
   let leaves=0;
   function place(id,parentX=1360){
@@ -432,7 +432,7 @@ function renderOverview(){
   const edges=graphData.elements.filter(e=>e.group==='edges');
   const index=new Map(nodes.map(e=>[e.data.id,e.data]));
   const childMap=new Map(nodes.map(e=>[e.data.id,[]]));
-  for(const e of edges)childMap.get(e.data.source)?.push(e.data.target);
+  for(const e of edges)if(e.classes!=='alternative-link')childMap.get(e.data.source)?.push(e.data.target);
   const countCache=new Map();
   const countLeaves=id=>{
     if(countCache.has(id))return countCache.get(id);
@@ -503,9 +503,10 @@ function renderOverview(){
         const p=pos(e.data.source),q=pos(e.data.target);
         if(!p||!q)continue;
         if(Math.max(p.x,q.x)<left||Math.min(p.x,q.x)>right||Math.max(p.y,q.y)<top||Math.min(p.y,q.y)>bottom)continue;
-        const warn=e.classes==='problem';
-        ctx.strokeStyle=warn?'#ce2929':e.classes==='proposed'?'#8070bd':'#a5b6c8';
-        ctx.setLineDash(warn?[9,7]:e.classes==='candidate'?[5,6]:[]);
+        const warn=e.classes==='problem',best=e.classes==='best',alternate=e.classes==='alternative'||e.classes==='alternative-link';
+        ctx.strokeStyle=warn?'#ce2929':best?'#16803e':alternate?'#aeb6c3':'#a5b6c8';
+        ctx.lineWidth=best?Math.max(2.5,1.9/sc):Math.max(1.1,1/sc);
+        ctx.setLineDash(warn?[9,7]:alternate?[7,7]:e.classes==='candidate'?[5,6]:[]);
         ctx.beginPath();ctx.moveTo(p.x-90,p.y);const mid=(p.x+q.x)/2;
         ctx.lineTo(mid,p.y);ctx.lineTo(mid,q.y);ctx.lineTo(q.x+90,q.y);ctx.stroke();
         if(sc>.09){ctx.fillStyle=ctx.strokeStyle;ctx.beginPath();ctx.moveTo(q.x+90,q.y);ctx.lineTo(q.x+100,q.y-5);ctx.lineTo(q.x+100,q.y+5);ctx.closePath();ctx.fill();}
@@ -515,18 +516,18 @@ function renderOverview(){
     for(const e of nodes){
       const d=e.data,p=pos(d.id);
       if(!visible(p,left,top,right,bottom))continue;
-      const issue=d.kind==='issue',warn=issue||Number(d.issueCount||0)>0;
+      const issue=d.kind==='issue',warn=issue||Number(d.issueCount||0)>0,best=e.classes==='best',alternate=e.classes==='alternative';
       const width=issue?155:185,height=issue?54:74;
-      ctx.fillStyle=warn?(issue?'#b91c1c':'#fee2e2'):(colors[d.kind]||'#e1edff');
+      ctx.fillStyle=issue?'#b91c1c':best?'#dcfce7':warn?'#fee2e2':alternate?'#f0f2f6':(colors[d.kind]||'#e1edff');
       ctx.fillRect(p.x-width/2,p.y-height/2,width,height);
       if(showBorders){
         ctx.lineWidth=Math.max(1.6,1.3/sc);
-        ctx.strokeStyle=warn?'#b91c1c':(borders[d.kind]||'#7791ac');
+        ctx.strokeStyle=best?'#16803e':warn?'#b91c1c':alternate?'#9da8b7':(borders[d.kind]||'#7791ac');
         ctx.strokeRect(p.x-width/2,p.y-height/2,width,height);
       }
       if(showLabels){
         const rows=String(d.label||'').split('\n').slice(0,4);
-        ctx.fillStyle=issue?'white':warn?'#7f1d1d':'#18344e';
+        ctx.fillStyle=issue?'white':warn&&!best?'#7f1d1d':'#18344e';
         ctx.font='13px Tahoma,Arial,sans-serif';
         ctx.textAlign='center';ctx.textBaseline='middle';
         const start=p.y-(rows.length-1)*14/2;
@@ -567,7 +568,14 @@ function renderOverview(){
   canvas.addEventListener('pointerup',e=>{
     const p=local(e),id=!moved&&ptrs.size===1?hit(p.x,p.y):null;
     ptrs.delete(e.pointerId);canvas.style.cursor='grab';
-    if(id)showDetails(id);
+    if(id){
+      if(id.startsWith('all:')&&id.endsWith(':stock')){
+        const target=id.slice(4,-6),chosen=allRoots.find(x=>String(x._id)===target);
+        if(chosen){selected=target;overview=false;closed.clear();selectedNode='stock';
+          E('graphStock').value=target;E('graphOverview').textContent='نمای کلی همه انبارها';render();return;}
+      }
+      showDetails(id);
+    }
   });
   canvas.addEventListener('pointercancel',e=>{ptrs.delete(e.pointerId);canvas.style.cursor='grab'});
   cy={
@@ -581,9 +589,9 @@ function renderOverview(){
     height(){return h}
   };
   resize();
-  E('graphStatus').textContent='نمای کلی گرافی: '+fa(graphData.stockCount)+' کد با باقی‌مانده مثبت، '+fa(graphData.saleNodes)+' ردیف فروش، '+fa(graphData.problems)+' هشدار. قرمز = مشکل یا ارتباط نامطمئن. با دو انگشت یا چرخ ماوس بزرگ‌نمایی و جابه‌جا کنید.';
+  E('graphStatus').textContent='نمای کلی: '+fa(graphData.stockCount)+' کد با مانده مثبت، '+fa(graphData.saleNodes)+' ردیف فروش در مسیرها، '+fa(graphData.problems)+' هشدار. سبز = بهترین مسیر پیشنهادی؛ خاکستری = جایگزین؛ قرمز = خطا. این رنگ‌ها تأیید آیمد نیستند.';
   const categories=Object.entries(graphData.categories).sort((a,b)=>b[1]-a[1]);
-  E('graphDetails').replaceChildren(el('h4','راهنمای گراف'),el('p','انبار مجازی (آبی) ← سند آیمد (سبزآبی) ← رسید سپیدار (زرد) ← فروش (بنفش). گره‌های مشکل‌دار و فرزندان هشدار قرمز هستند.'));
+  E('graphDetails').replaceChildren(el('h4','راهنمای گراف'),el('p','از راست به چپ: انبار مجازی ← سند آیمد ← رسید سپیدار ← فاکتور فروش. خط و گره سبز = مسیر منتخب بر اساس شواهد؛ خاکستری و خط‌چین = گزینه‌های دیگر؛ قرمز = هشدار و مشکل. سبز، به معنی تأیید سامانه نیست.'));
   if(categories.length)E('graphDetails').append(el('p','دلایل هشدار: '+categories.slice(0,10).map(([key,n])=>key+' '+fa(n)).join('، ')));
   E('graphBranch').disabled=true;
 }
@@ -686,10 +694,14 @@ cy=window.cytoscape({container:E('graphCanvas'),elements:graphData.elements,layo
 {selector:'.problem',style:{'line-color':'#d32f2f','target-arrow-color':'#d32f2f','line-style':'dashed','width':2.4}},
 {selector:'edge',style:{'width':1.6,'curve-style':'taxi','taxi-direction':'horizontal','taxi-turn':45,'line-color':'#8ca7c3','target-arrow-color':'#38689e','target-arrow-shape':'triangle','arrow-scale':1.45}},
 {selector:'.candidate',style:{'line-style':'dashed'}},
-{selector:'.proposed',style:{'line-color':'#3882ab','target-arrow-color':'#3882ab'}}
+{selector:'.proposed',style:{'line-color':'#3882ab','target-arrow-color':'#3882ab'}},
+{selector:'node.alternative',style:{'background-color':'#edf0f4','border-color':'#9aa8b8','color':'#66788b'}},
+{selector:'edge.alternative, edge.alternative-link',style:{'line-style':'dashed','line-color':'#a6b2bf','target-arrow-color':'#a6b2bf','width':1.3}},
+{selector:'node.best',style:{'background-color':'#dcfce7','border-color':'#15803d','border-width':3,'color':'#14532d'}},
+{selector:'edge.best',style:{'line-style':'solid','line-color':'#15803d','target-arrow-color':'#15803d','width':3.2}}
 ]});
 cy.on('tap','node',evt=>{const id=evt.target.id();if(overview&&id.startsWith('overview:stock:')){const target=id.slice('overview:stock:'.length);if(roots.some(x=>String(x._id)===target)){selected=target;const chooser=E('graphStock');if(chooser)chooser.value=selected;overview=false;closed.clear();selectedNode='stock';const button=E('graphOverview');if(button)button.textContent='نمای کلی همه انبارها';render();}return;}showDetails(id)});
-layout();E('graphStatus').textContent='از راست به چپ: انبار مجازی ← سند آیمد ← رسید سپیدار ← فاکتور فروش | '+fa(graphData.elements.filter(x=>x.group==='nodes').length)+' گره · '+fa(audited.count)+' مورد نیازمند بررسی؛ روی هر گره هشدار بزنید تا علت را ببینید.';
+layout();E('graphStatus').textContent='انبار ← سند آیمد ← رسید سپیدار ← فروش | '+fa(graphData.summary?.bestRoutes||0)+' فروش منتخب سبز · '+fa(graphData.summary?.alternatives||0)+' اتصال جایگزین خاکستری · '+fa(audited.count)+' هشدار. سبز فقط بهترین تطبیق محلی است.';
 if(!graphData.details[selectedNode])selectedNode=overview?'overview:root':'stock';showDetails(selectedNode);
 const item=cy.getElementById(selectedNode);if(item.length)item.select();
 }
