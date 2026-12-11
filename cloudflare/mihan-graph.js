@@ -353,12 +353,15 @@ function buildMihanGraph(report, stock, collapsed) {
     const receiptId='receipt:'+key;
     if(!closed.has(parent)){
       structural.add(idx);
-      add(receiptId,'رسید سپیدار\n'+fmt(receipt.purchase_no||receipt.doc?.[2]||key)+
-        '\nفروش منتخب '+fmt(count),'receipt',
+      add(receiptId,'رسید سپیدار '+fmt(receipt.purchase_no||receipt.doc?.[2]||key)+
+        '\nتعداد دریافتی: '+fmt(receiptCount)+
+        '\nجمع فروش: '+fmt(count)+
+        '\nمانده رسید: '+(receiptCount===null?'نامشخص':fmt(receiptCount-count)),'receipt',
         [['شماره رسید',receipt.purchase_no||receipt.doc?.[2]||key],
          ['تاریخ رسید سپیدار',receipt.purchase_date||receipt.doc?.[1]],
          ['شرح کالا',receipt.product_name||receipt.item_name],
-         ['کد کالا',receipt.product_code],['تعداد رسید',receiptCount],
+         ['کد کالا',receipt.product_code],['تعداد دریافتی واقعی سپیدار',receiptCount],
+         ['تعداد رسید',receiptCount],
          ['جمع فروش‌های متصل',count],
          ['جمع کل فروش‌های نامزد',allSalesTotal],
          ['تعداد ردیف فروش منتخب',chosenSales.length],
@@ -892,7 +895,7 @@ cy=window.cytoscape({container:E('graphCanvas'),elements:graphData.elements,layo
 {selector:'node[kind = "stockzero"]',style:{'background-color':'#dcfce7','border-color':'#16a34a','width':188,'height':78}},
 {selector:'node[kind = "review"]',style:{'background-color':'#fef3c7','border-color':'#b45309','width':188,'height':78}},
 {selector:'node[kind = "inbound"]',style:{'background-color':'#ccfbf1','border-color':'#0f766e'}},
-{selector:'node[kind = "receipt"]',style:{'background-color':'#fef3c7','border-color':'#d97706'}},
+{selector:'node[kind = "receipt"]',style:{'background-color':'#fef3c7','border-color':'#d97706','height':99,'width':196,'text-max-width':188}},
 {selector:'node[kind = "sale"]',style:{'background-color':'#e0f2fe','border-color':'#0284c7'}},
 {selector:'node:selected',style:{'border-width':4,'border-color':'#0f172a'}},
 {selector:'node[issueCount > 0]',style:{'background-color':'#ffe0e0','border-color':'#c62828','border-width':3,'color':'#8b1d1d'}},
