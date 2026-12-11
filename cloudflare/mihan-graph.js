@@ -1051,46 +1051,122 @@ function layoutAllStocks(){
 // candidate links, orphaned documents and unresolved roots are hidden in
 // the global overview, never fabricated or silently treated as confirmed.
 function solvedHorizontalSubgraph(fullGraph){
-  const good=new Set(['perfect','best','equal-parent']);
+  const successful=new Set(['perfect','best','equal-parent']);
   const nodeById=new Map(fullGraph.elements.filter(e=>e.group==='nodes').map(e=>[e.data.id,e]));
-  const parents=new Map();
-  for(const edge of fullGraph.elements){
-    if(edge.group!=='edges'||!good.has(edge.classes))continue;
-    const to=edge.data.target;
-    if(!parents.has(to))parents.set(to,[]);
-    parents.get(to).push(edge);
+  const allEdges=fullGraph.elements.filter(e=>e.group==='edges');
+  const incoming=new Map(),outgoing=new Map();
+  for(const edge of allEdges){
+    const from=edge.data.source,to=edge.data.target;
+    if(!incoming.has(to))incoming.set(to,[]);
+    if(!outgoing.has(from))outgoing.set(from,[]);
+    incoming.get(to).push(edge);outgoing.get(from).push(edge);
   }
-  const keepNodes=new Set(),keepEdges=new Set();
-  let saleCount=0;
+  const keepNodes=new Set(),keepEdges=new Set(),solvedStocks=new Set();
+  const validSales=new Set();
+  // Existing real, source-verified sale paths are retained with their unique
+  // document/receipt/line IDs; alternative links do not count as consumption.
   for(const sale of nodeById.values()){
-    if(sale.data.kind!=='sale'||!good.has(sale.classes)||
+    if(sale.data.kind!=='sale'||!successful.has(sale.classes)||
        !(Number(sale.data.consumedQty)>0)||Number(sale.data.issueCount)>0)continue;
-    let included=false;
-    for(const edge3 of parents.get(sale.data.id)||[]){
+    let found=false;
+    for(const edge3 of incoming.get(sale.data.id)||[]){
+      if(!successful.has(edge3.classes))continue;
       const receipt=nodeById.get(edge3.data.source);
       if(receipt?.data.kind!=='receipt')continue;
-      for(const edge2 of parents.get(receipt.data.id)||[]){
+      for(const edge2 of incoming.get(receipt.data.id)||[]){
+        if(!successful.has(edge2.classes))continue;
         const imed=nodeById.get(edge2.data.source);
         if(imed?.data.kind!=='inbound')continue;
-        for(const edge1 of parents.get(imed.data.id)||[]){
+        for(const edge1 of incoming.get(imed.data.id)||[]){
+          if(!successful.has(edge1.classes))continue;
           const stock=nodeById.get(edge1.data.source);
           if(stock?.data.kind!=='stock'||!(Number(stock.data.consumedQty)>0))continue;
-          included=true;
-          for(const id of [stock.data.id,imed.data.id,receipt.data.id,sale.data.id])
-            keepNodes.add(id);
+          found=true;solvedStocks.add(stock.data.id);
+          for(const node of [stock,imed,receipt,sale])keepNodes.add(node.data.id);
           for(const edge of [edge1,edge2,edge3])keepEdges.add(edge.data.id);
         }
       }
     }
-    if(included)saleCount++;
+    if(found)validSales.add(sale.data.id);
   }
-  const nodes=fullGraph.elements.filter(e=>e.group==='nodes'&&keepNodes.has(e.data.id));
-  const edges=fullGraph.elements.filter(e=>e.group==='edges'&&keepEdges.has(e.data.id));
-  const stocks=nodes.filter(e=>e.data.kind==='stock').length;
+
+  // Every positive virtual-inventory stock MUST have one visible outcome:
+  // a complete real sale chain if one exists, otherwise ONE compact
+  // evidence-backed review answer with its uncovered quantity. Never
+  // fabricate a Sepidar sale, assign a receiver, or call a review node green.
+  const statusNodes=[],statusEdges=[],outcomes=[];
+  for(const stock of nodeById.values()){
+    if(stock.data.kind!=='stock'||!(Number(stock.data.originalQty)>0))continue;
+    const sid=stock.data.id,original=Number(stock.data.originalQty);
+    keepNodes.add(sid);
+    const covered=solvedStocks.has(sid);
+    if(covered){
+      outcomes.push({stock_id:sid,state:'matched',uncovered:Math.max(0,
+        original-Number(stock.data.consumedQty||0))});
+      continue;
+    }
+    const options=(outgoing.get(sid)||[]).map(edge=>({
+      edge,imed:nodeById.get(edge.data.target)
+    })).filter(x=>x.imed?.data.kind==='inbound'&&Number(x.imed.data.originalQty)>0);
+    options.sort((a,b)=>{
+      const aq=Number(a.imed.data.originalQty),bq=Number(b.imed.data.originalQty);
+      return Number(bq===original)-Number(aq===original)||
+        Number(bq<=original)-Number(aq<=original)||
+        Math.abs(original-aq)-Math.abs(original-bq)||
+        a.imed.data.id.localeCompare(b.imed.data.id);
+    });
+    const candidate=options[0];
+    const sourceSales=[...nodeById.values()].filter(e=>e.data.kind==='sale'&&
+      (fullGraph.details[e.data.id]?.stock_ids||[]).includes(sid));
+    const reason=sourceSales.length?
+      'فروش نامزد وجود دارد؛ تطبیق گیرنده، تاریخ یا تعداد هنوز کامل نیست':
+      'فروش مستندِ قابل انتخاب برای این انبار پیدا نشده';
+    const target='review:'+sid.slice('stock:'.length)+':outcome';
+    const details={
+      kind:'review',source_id:target,stock_ids:[sid.slice('stock:'.length)],
+      fields:[
+        ['نتیجه تطبیق','نیازمند بررسی؛ مسیر فروش معتبر انتخاب نشد'],
+        ['مانده فعلی انبار',original],
+        ['کسری پوشش معتبر',original],
+        ['تعداد فاکتورهای نامزد',sourceSales.length],
+        ['شناسه سند آیمد نامزد',candidate?.imed.data.id||'نامشخص'],
+        ['تعداد سند آیمد نامزد',candidate?.imed.data.originalQty??'نامشخص'],
+        ['علت',reason],
+        ['نوع نتیجه','پیشنهاد بررسی؛ نه فاکتور واقعی و نه تأیید آیمد']
+      ]
+    };
+    const label='نیازمند بررسی\n'+reason+
+      '\nمانده بدون پوشش: '+original.toLocaleString('fa-IR');
+    const status={group:'nodes',data:{
+      id:target,label,kind:'review',level:candidate?2:1,
+      originalQty:original,consumedQty:0,residualQty:original,issueCount:0,
+    },classes:'needs-review'};
+    statusNodes.push(status);
+    fullGraph.details[target]={...details,label};
+    keepNodes.add(target);
+    if(candidate){
+      keepNodes.add(candidate.imed.data.id);
+      keepEdges.add(candidate.edge.data.id);
+    }
+    const parent=candidate?.imed.data.id||sid;
+    statusEdges.push({group:'edges',data:{
+      id:'edge:status:'+sid,source:parent,target
+    },classes:'needs-review'});
+    outcomes.push({stock_id:sid,state:'needs-review',uncovered:original,
+      candidate_imed:candidate?.imed.data.id||null,
+      reason,proposed_sale_count:sourceSales.length});
+  }
+  const nodes=[...fullGraph.elements.filter(e=>e.group==='nodes'&&keepNodes.has(e.data.id)),...statusNodes];
+  const edges=[...allEdges.filter(e=>keepEdges.has(e.data.id)),...statusEdges];
+  const stockCount=nodes.filter(e=>e.data.kind==='stock').length;
   const sumSales=nodes.filter(e=>e.data.kind==='sale').reduce(
     (n,e)=>n+Number(e.data.consumedQty||0),0);
-  return {nodes,edges,stockCount:stocks,saleCount,
-    proposedReduction:sumSales,hiddenNodes:Math.max(0,fullGraph.uniqueNodes-nodes.length)};
+  return {nodes,edges,stockCount,solvedStocks:solvedStocks.size,
+    stockWithoutPath:stockCount-solvedStocks.size,saleCount:validSales.size,
+    proposedReduction:sumSales,hiddenNodes:Math.max(0,fullGraph.uniqueNodes-
+      (nodes.length-statusNodes.length)),
+    outcomeCount:outcomes.length,outcomes,
+    reviewedStocks:outcomes.filter(x=>x.state==='needs-review').length};
 }
 // Build independent horizontal components so shared documents keep one node
 // and connections do not zigzag across unrelated stocks. Four fixed RTL
