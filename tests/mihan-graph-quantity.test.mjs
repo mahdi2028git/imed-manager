@@ -164,3 +164,37 @@ test('missing quantity never becomes a false complete green route',()=>{
  assert.equal(g.summary.perfectRoutes,0);
  assert.ok(g.elements.find(e=>e.data?.id==='receipt:rec1').data.label.includes('مقدار اصلی (دریافتی): نامشخص'));
 });
+
+test('IMED child exactly equal to remaining stock is green even before whole path is complete',()=>{
+ const r=fixture(100,100,100,60),g=graph(r);
+ assert.equal(g.summary.perfectRoutes,0);
+ assert.equal(g.elements.find(e=>e.data?.id==='inbound:0').classes,'equal-parent');
+ assert.equal(g.elements.find(e=>e.data?.id==='edge:inbound:0').classes,'equal-parent');
+ assert.equal(g.elements.find(e=>e.data?.id==='receipt:rec1').classes,'equal-parent');
+ assert.equal(g.elements.find(e=>e.data?.id==='sale:rec1:0').classes,'alternative');
+});
+test('only the sale matching its actual Sepidar parent receipt is green',()=>{
+ const r=fixture(100,100,80,80),g=graph(r);
+ assert.equal(g.summary.perfectRoutes,0);
+ assert.equal(g.elements.find(e=>e.data?.id==='inbound:0').classes,'equal-parent');
+ assert.equal(g.elements.find(e=>e.data?.id==='receipt:rec1').classes,'alternative');
+ assert.equal(g.elements.find(e=>e.data?.id==='sale:rec1:0').classes,'equal-parent');
+ assert.equal(g.elements.find(e=>e.data?.id==='edge:sale:rec1:0').classes,'equal-parent');
+});
+test('one invoice smaller than its receipt is not locally green',()=>{
+ const r=fixture(100,60,60,40),g=graph(r);
+ assert.equal(g.summary.bestRoutes,0);
+ assert.equal(g.elements.find(e=>e.data?.id==='inbound:0').classes,'alternative');
+ assert.equal(g.elements.find(e=>e.data?.id==='receipt:rec1').classes,'equal-parent');
+ assert.equal(g.elements.find(e=>e.data?.id==='sale:rec1:0').classes,'alternative');
+});
+test('matching quantities on unselected alternative IMED document do not create a green approval',()=>{
+ const r=fixture(100,100,100,100);
+ r.inbound_documents.push({_id:'doc2',qty:100,document_no:'ALT100',approved:false,
+  irc:r.stock[0].irc,product_name:r.stock[0].item_name});
+ r.inbound_by_stock.stock1.push({inbound_line_id:'doc2',qty:100,document_no:'ALT100'});
+ const g=graph(r);
+ const alt=g.elements.find(e=>e.group==='nodes'&&e.data.kind==='review'&&e.data.label.includes('ALT100'));
+ assert.ok(alt);
+ assert.equal(alt.classes,'alternative');
+});
