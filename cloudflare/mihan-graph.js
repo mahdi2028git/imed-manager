@@ -994,16 +994,38 @@ function buildAllStockGraph(data,stocks){
     Number((a.invoicesInSubset||1)>1)-Number((b.invoicesInSubset||1)>1)||
     b.qty-a.qty||a.stock_id.localeCompare(b.stock_id)||
     a.sale.localeCompare(b.sale));
-  for(const c of claims){
+  // Lexicographic capacity-aware selection:
+  // (1) preserve four-way-equal complete paths, (2) give each remaining
+  // inventory at least one real verified sale when possible, (3) use spare
+  // source capacity to maximize total reduction. Every sale is indivisible.
+  // Unknown receiver or unverified date is review evidence, not inventory
+  // reduction; it must not reserve capacity away from another real sale.
+  const eligibleClaims=claims.filter(c=>c.receiverState==='verified'&&
+    c.dateLag!==null&&SaleDateSpecification.admissible(c.dateLag));
+  const coveredStocks=new Set();
+  const allocate=c=>{
     if(takenSales.has(c.sale)||
        ![c.root,c.imed,c.receipt,c.sale].every(id=>canUse(id,c.qty))){
-      out.conflicts++;continue;
+      out.conflicts++;return false;
     }
     takenSales.add(c.sale);
     for(const id of [c.root,c.imed,c.receipt,c.sale])
       consumed.set(id,used(id)+c.qty);
     chosenClaims.push(c);
-  }
+    coveredStocks.add(c.root);
+    return true;
+  };
+  // First protect full four-way equalities, including several sales making
+  // up a complete receipt. The live view is a safe heuristic; the offline
+  // CP-SAT engine remains the source of any optimality certificate.
+  for(const c of eligibleClaims)if(c.perfect)allocate(c);
+  for(const c of eligibleClaims)
+    if(!c.perfect&&!coveredStocks.has(c.root))allocate(c);
+  for(const c of eligibleClaims)
+    if(!c.perfect&&!takenSales.has(c.sale))allocate(c);
+  out.eligibleRealSaleCandidates=eligibleClaims.length;
+  out.unverifiedCandidates=claims.length-eligibleClaims.length;
+  out.coveredStockCount=coveredStocks.size;
   const perStock=new Map(),perDoc=new Map(),perReceipt=new Map();
   for(const c of chosenClaims){
     if(!perStock.has(c.root))perStock.set(c.root,[]);
