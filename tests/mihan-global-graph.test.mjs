@@ -63,30 +63,35 @@ test('selected sale with verified eligible and active receiver becomes green',()
  assert.match(details['کنترل کد گیرنده'],/فعال و واجد شرایط/);
  assert.equal(details['گیرنده مرجع'],'عرفان');
 });
-test('a selected sale missing receiver is not green even when all quantities match',()=>{
+test('missing receiver cannot reserve shared capacity or become a green sale',()=>{
  const g=run(fixture({receiverCode:''}));
- assert.equal(g.receiverMissing,1);
- assert.equal(node(g,'sale:sale1').classes,'receiver-invalid');
- assert.equal(edge(g,'receipt:receipt1','sale:sale1').classes,'receiver-invalid');
- assert.ok(node(g,'sale:sale1').data.issueCount>0);
+ assert.equal(g.receiverMissing,0);
+ assert.equal(g.unverifiedCandidates>0,true);
+ assert.equal(g.proposedReduction,0);
+ assert.equal(g.selectedSales,0);
+ assert.equal(node(g,'sale:sale1').classes,'alternative');
 });
-test('present but not source-verified receiver code stays amber',()=>{
+test('unverified receiver stays an alternative for review, not consumed',()=>{
  const g=run(fixture({receiverCode:'8888888',reference:false}));
- assert.equal(g.receiverUnverified,1);
- assert.equal(node(g,'sale:sale1').classes,'receiver-review');
+ assert.equal(g.receiverUnverified,0);
+ assert.equal(g.unverifiedCandidates>0,true);
+ assert.equal(g.proposedReduction,0);
+ assert.equal(node(g,'sale:sale1').classes,'alternative');
 });
-test('inactive receiver reference must not be green',()=>{
+test('inactive receiver reference must not consume quantity or turn green',()=>{
  const r=fixture();
  r.receiver_reference['99065020'].status='غیرفعال';
  const g=run(r);
- assert.equal(g.receiverInvalid,1);
- assert.equal(node(g,'sale:sale1').classes,'receiver-invalid');
+ assert.equal(g.proposedReduction,0);
+ assert.equal(g.selectedSales,0);
+ assert.equal(node(g,'sale:sale1').classes,'alternative');
 });
-test('unknown sale or distribution date cannot be treated as confirmed green',()=>{
+test('unknown sale date cannot reserve quantity or be treated as green',()=>{
  const r=fixture({invoiceDate:null});
  const g=run(r);
- assert.equal(g.selectedSales,1);
- assert.equal(node(g,'sale:sale1').classes,'receiver-review');
+ assert.equal(g.selectedSales,0);
+ assert.equal(g.proposedReduction,0);
+ assert.equal(node(g,'sale:sale1').classes,'alternative');
 });
 test('sale two days before IMED distribution is allowed and eligible for green',()=>{
  const g=run(fixture({invoiceDate:'1403/09/18'}));
