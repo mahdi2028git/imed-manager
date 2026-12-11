@@ -1224,28 +1224,49 @@ function layoutSolvedHorizontalDAG(nodes,edges){
 }
 
 function renderOverview(){
-  const search=(E('search')?.value||'').trim();
-  const positive=(search?roots:allRoots).filter(x=>Number(x.remaining)>0);
+  // Global graph is independent of page-level filters. Only its explicit
+  // inventory search may narrow the overview; default includes every stock.
+  const search=(E('graphInventorySearch')?.value||'').trim().toLowerCase();
+  const positive=allRoots.filter(x=>Number(x.remaining)>0&&(!search||
+    [x.inventory_code,x.item_name,x.irc,x.issuer].join(' ').toLowerCase().includes(search)));
   if(!positive.length){E('graphStatus').textContent='کد انبار با مانده مثبت و این جستجو یافت نشد.';return}
-  // The global view intentionally hides all unmatched or provisional
-  // branches, including links without a verified receiver/date.
   if(E('graphGlobalSelectedOnly'))E('graphGlobalSelectedOnly').hidden=true;
+  const controls=E('graphFit')?.parentElement;
+  if(controls&&!E('graphInventorySearch')){
+    const inventorySearch=el('input');
+    inventorySearch.id='graphInventorySearch';inventorySearch.type='search';
+    inventorySearch.placeholder='جستجوی کد یا کالای انبار';
+    inventorySearch.setAttribute('aria-label','جستجوی درخت افقی انبار');
+    inventorySearch.style.cssText='min-width:190px;flex:1;max-width:380px';
+    inventorySearch.onchange=()=>renderOverview();
+    const reset=el('button','همه انبارها');reset.id='graphInventoryReset';
+    reset.type='button';reset.onclick=()=>{inventorySearch.value='';renderOverview()};
+    controls.append(inventorySearch,reset);
+  }
+  if(E('graphInventorySearch'))E('graphInventorySearch').hidden=false;
+  if(E('graphInventoryReset'))E('graphInventoryReset').hidden=false;
+  if(E('graphFit'))E('graphFit').textContent='شروع نمای افقی';
   if(cy){cy.destroy();cy=null}
   const host=E('graphCanvas');if(!host)return;
   host.replaceChildren();
-  host.style.cssText='height:78vh;min-height:460px;direction:ltr;touch-action:none;overflow:hidden;position:relative;background:#f7faff';
+  host.style.cssText='height:82vh;min-height:500px;direction:rtl;touch-action:none;overflow:hidden;position:relative;background:#f7faff';
   graphData=buildAllStockGraph(report,positive);
   const solved=solvedHorizontalSubgraph(graphData);
-  if(!solved.saleCount){
-    E('graphStatus').textContent='در این فیلتر، مسیر کامل تا فاکتور فروش با گیرنده و تاریخ بررسی‌شده پیدا نشد.';
-    E('graphDetails').replaceChildren(el('p','گزینه‌های ناقص و نامعتبر در نمای افقی پنهان شده‌اند؛ هیچ فاکتور تأییدنشده‌ای سبز نشده است.'));
-    E('graphBranch').disabled=true;
-    return;
+  const heading=el('div');
+  heading.style.cssText='height:42px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));align-items:center;text-align:center;direction:rtl;background:#eaf1fa;border-bottom:1px solid #cbd9e5;font:600 12px Tahoma,Arial,sans-serif;color:#21476b';
+  for(const name of ['انبار مجازی 🔵','سند توزیع آیمد','رسید ورود سپیدار','فاکتور فروش / نتیجه']){
+    const cell=el('span',name);
+    cell.style.cssText='padding:4px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis';
+    heading.append(cell);
   }
+  host.append(heading);
+  const viewport=el('div');
+  viewport.style.cssText='height:calc(100% - 42px);direction:ltr;position:relative;overflow:hidden;touch-action:none';
+  host.append(viewport);
   const canvas=el('canvas');
   canvas.style.cssText='display:block;width:100%;height:100%;touch-action:none;cursor:grab';
   canvas.setAttribute('aria-label','گراف تمام انبارهای مجازی با مانده مثبت؛ حرکت برای جابه‌جایی و بزرگ‌نمایی برای دیدن شاخه‌ها');
-  host.append(canvas);
+  viewport.append(canvas);
   const ctx=canvas.getContext('2d',{alpha:false});
   if(!ctx){E('graphStatus').textContent='نمایش گراف روی این دستگاه در دسترس نیست.';return}
   const nodes=solved.nodes,edges=solved.edges;
@@ -1256,23 +1277,19 @@ function renderOverview(){
   const colors={stock:'#bfdbfe',stockzero:'#bfdbfe',inbound:'#d7f3ee',receipt:'#fff0c9',sale:'#ece5ff',review:'#ffe7d1',issue:'#b91c1c'};
   const borders={stock:'#2563eb',stockzero:'#2563eb',inbound:'#0f766e',receipt:'#c88a1b',sale:'#7661bd',review:'#cc8527',issue:'#7f1d1d'};
   const redraw=()=>{if(disposed||frame)return;frame=requestAnimationFrame(()=>{frame=0;paint()})};
-  const fit=()=>{
-    view.scale=Math.max(.00015,Math.min(4,(w-34)/graphWidth,(h-34)/graphHeight));
-    view.x=(w-graphWidth*view.scale)/2;
-    view.y=(h-graphHeight*view.scale)/2;
-    redraw();
-  };
-  // A full 297-stock graph is very tall. Initially show a readable top
-  // section rather than shrinking thousands of source nodes to a single pixel.
+  // Width-first fit, not full-height fit. 297 rows must NOT be shrunk to
+  // a microscopic vertical overview. Pan/scroll vertically instead.
   const fitReadable=()=>{
-    view.scale=Math.max(.07,Math.min(1,(w-32)/graphWidth));
-    view.x=(w-graphWidth*view.scale)/2;
-    view.y=24;
+    view.scale=Math.max(.40,Math.min(.86,(w-24)/graphWidth));
+    view.x=w>750?(w-graphWidth*view.scale)/2:
+      Math.max(12,w-28-1580*view.scale);
+    view.y=32;
     redraw();
   };
+  const fit=()=>fitReadable();
   const resize=()=>{
     if(disposed)return;
-    const rect=host.getBoundingClientRect();
+    const rect=viewport.getBoundingClientRect();
     const prevW=w,prevH=h;
     w=Math.max(1,Math.round(rect.width));h=Math.max(1,Math.round(rect.height));
     dpr=Math.max(1,Math.min(2,window.devicePixelRatio||1));
@@ -1355,7 +1372,14 @@ function renderOverview(){
     return null;
   };
   const local=e=>{const r=canvas.getBoundingClientRect();return {x:e.clientX-r.left,y:e.clientY-r.top}};
-  canvas.addEventListener('wheel',e=>{e.preventDefault();const p=local(e);zoomAt(view.scale*(e.deltaY<0?1.22:.82),p.x,p.y)},{passive:false});
+  canvas.addEventListener('wheel',e=>{
+    e.preventDefault();
+    if(e.ctrlKey||e.metaKey){
+      const p=local(e);zoomAt(view.scale*(e.deltaY<0?1.22:.82),p.x,p.y);
+    }else{
+      view.y-=e.deltaY;view.x-=e.deltaX;redraw();
+    }
+  },{passive:false});
   canvas.addEventListener('pointerdown',e=>{
     const p=local(e);ptrs.set(e.pointerId,p);moved=false;
     try{canvas.setPointerCapture(e.pointerId)}catch{}
@@ -1379,10 +1403,10 @@ function renderOverview(){
     const p=local(e),id=!moved&&ptrs.size===1?hit(p.x,p.y):null;
     ptrs.delete(e.pointerId);canvas.style.cursor='grab';
     if(id){
+      // Clicking an inventory root stays in the global horizontal view.
       if(id.startsWith('stock:')){
-        const target=id.slice('stock:'.length),chosen=allRoots.find(x=>String(x._id)===target);
-        if(chosen){selected=target;overview=false;closed.clear();selectedNode='stock';
-          E('graphStock').value=target;E('graphOverview').textContent='نمای کلی همه انبارها';render();return;}
+        selected=id.slice('stock:'.length);
+        if(E('graphStock'))E('graphStock').value=selected;
       }
       showDetails(id);
       // Clicking a shared IMED/receipt/sale node focuses its exact unique
@@ -1406,12 +1430,19 @@ function renderOverview(){
     minZoom(){return .00015},
     maxZoom(){return 5},
     width(){return w},
-    height(){return h}
+    height(){return h},
+    focusNode(id){
+      const p=pos(id);if(!p)return false;
+      view.scale=Math.max(.4,Math.min(.86,view.scale));
+      view.x=w>750?(w-graphWidth*view.scale)/2:w-28-p.x*view.scale;
+      view.y=h*.25-p.y*view.scale;
+      redraw();return true;
+    }
   };
   resize();
-  E('graphStatus').textContent='درخت افقی میهن: '+fa(solved.stockCount)+' انبار دارای مسیر · '+fa(nodes.length)+' گره یکتا در چهار ستون · '+fa(solved.saleCount)+' فاکتور فروش با کد گیرنده و تاریخ بررسی‌شده · کاهش پیشنهادی '+fa(solved.proposedReduction)+' عدد · '+fa(componentCount)+' مجموعه متصل؛ '+fa(solved.hiddenNodes)+' گره ناقص یا جایگزین برای خلوتی نمایش پنهان است. تأیید نهایی آیمد انجام نشده.';
+  E('graphStatus').textContent='درخت افقی میهن: '+fa(solved.stockCount)+' انبار با مانده مثبت (همه آبی) · '+fa(solved.solvedStocks)+' انبار دارای مسیر فروش · '+fa(solved.reviewedStocks)+' انبار دارای نتیجه بررسی و کسری · '+fa(solved.saleCount)+' فاکتور فروش منتخب · '+fa(nodes.length)+' نود یکتا در چهار ستون · کاهش پیشنهادی '+fa(solved.proposedReduction)+' عدد. مسیر بررسی زرد است، نه تأیید نهایی آیمد.';
   const categories=Object.entries(graphData.categories).sort((a,b)=>b[1]-a[1]);
-  E('graphDetails').replaceChildren(el('h4','درخت افقی، فقط مسیرهای دارای نتیجه'),el('p','از راست به چپ: انبار مجازی آبی ← سند توزیع آیمد ← رسید سپیدار با مقدار اصلی ← فاکتور فروش دارای کد گیرنده فعال در مرجع. هر سند و ردیف فروش واقعی یک گره یکتا دارد؛ شاخه بدون فاکتور منتخب یا بدون تأیید اولیه گیرنده و تاریخ در این نما نمایش داده نمی‌شود. مسیر سبز صرفاً پیشنهاد است و پذیرش قطعی در آیمد نیست.'));
+  E('graphDetails').replaceChildren(el('h4','همه انبارها، هر انبار یک نتیجه'),el('p','نمای افقی از راست به چپ: انبار مجازی آبی ← سند واقعی آیمد ← رسید با مقدار اصلی ← فروش منتخب. برای انبار بی‌مسیر، فقط بهترین سند واقعی نامزد (در صورت وجود) و یک گره زرد نشان داده می‌شود که علت و مقدار بدون پوشش را توضیح می‌دهد. آن گره فاکتور فروش نیست. با پیمایش عمودی انبارهای دیگر و با کشیدن افقی، ستون‌های دیگر را ببینید.'));
   if(categories.length)E('graphDetails').append(el('p','دلایل هشدار: '+categories.slice(0,10).map(([key,n])=>key+' '+fa(n)).join('، ')));
   E('graphBranch').disabled=true;
 }
