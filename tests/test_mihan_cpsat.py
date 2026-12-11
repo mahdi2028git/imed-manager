@@ -14,9 +14,11 @@ def clean_checks():
 
 def fixture(stock=100, docs=(100,), receipts=(100,), sales=(100,)):
     st = [{"id": "s", "inventory_code": "1407439", "remaining": stock}]
-    ds = [{"id": f"d{i}", "qty": q, "approved": True} for i, q in enumerate(docs)]
+    ds = [{"id": f"d{i}", "qty": q, "approved": True,
+           "distribution_date": "1403/09/20"} for i, q in enumerate(docs)]
     rs = [{"id": f"r{i}", "original_qty": q, "source": "STORE"} for i, q in enumerate(receipts)]
-    ss = [{"id": f"a{i}", "qty": q, "invoice_no": f"1405_{i}"} for i, q in enumerate(sales)]
+    ss = [{"id": f"a{i}", "qty": q, "invoice_no": f"1405_{i}",
+           "invoice_date": "1403/09/20"} for i, q in enumerate(sales)]
     return {"snapshot_id": "unit", "stock": st, "imed": ds,
             "receipt": rs, "sale": ss, "candidates": []}
 
@@ -167,6 +169,40 @@ class SourceAndCapacityTests(unittest.TestCase):
         data["receipt"][0].pop("original_qty")
         with self.assertRaises(ValueError):
             prepare(data)
+
+
+    def test_sale_two_days_before_distribution_allowed(self):
+        data = fixture()
+        data["sale"][0]["invoice_date"] = "1403/09/18"
+        link(data, "d0", "r0", "a0")
+        result = optimize(data)
+        self.assertEqual(result["summary"]["proposed_reduction"], 100)
+        self.assertEqual(result["stocks"][0]["status"], "perfect")
+        self.assertEqual(result["selected"][0]["date_lag_days"], -2)
+
+    def test_sale_three_days_before_distribution_rejected(self):
+        data = fixture()
+        data["sale"][0]["invoice_date"] = "1403/09/17"
+        link(data, "d0", "r0", "a0")
+        self.assertEqual(optimize(data)["summary"]["proposed_reduction"], 0)
+
+    def test_missing_sale_date_must_not_be_xml_ready(self):
+        data = fixture()
+        data["sale"][0].pop("invoice_date")
+        link(data, "d0", "r0", "a0")
+        result = optimize(data)
+        self.assertEqual(result["summary"]["proposed_reduction"], 100)
+        self.assertFalse(result["summary"]["operational_xml_ready"])
+        self.assertIn("sale_distribution_date_unverified",
+                      result["selected"][0]["pending_checks"])
+        self.assertEqual(optimize(data, strict_seven=True)["summary"]["proposed_reduction"], 0)
+
+    def test_cross_jalali_leap_day_and_persian_digits(self):
+        from tools.mihan_cpsat_optimizer import sale_distribution_lag
+        self.assertEqual(sale_distribution_lag("1404/01/01","1403/12/30"),1)
+        self.assertEqual(sale_distribution_lag("۱۴۰۳/۱۲/۳۰","۱۴۰۴/۰۱/۰۱"),-1)
+        self.assertEqual(sale_distribution_lag("1403/12/29","1404/01/01"),-2)
+
 
 
 if __name__ == "__main__":
