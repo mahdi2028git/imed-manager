@@ -268,8 +268,8 @@ function buildMihanGraph(report, stock, collapsed) {
       ['راهنما','الزامی نیست تعداد کل سند آیمد برابر فروش همین کد انبار باشد']);
     const datum=elements.find(x=>x.group==='nodes'&&x.data.id===node);
     if(datum)datum.data.label+='\nفروش '+fmt(assigned);
-    // A green path is valid only when ALL linked sales sum to this IMED
-    // distribution document's quantity, not merely because a fuzzy match exists.
+    // Green paths use the remaining-stock ceiling on the selected IMED
+    // distribution and Sepidar receipt, not equality with original invoice totals.
     const balanced=selectedIds.has(doc.inbound_line_id)&&distribution!==null&&
       distribution>=remaining&&assigned>0&&assigned<=remaining;
     if(balanced){
@@ -673,7 +673,7 @@ function auditStockGraph(data,stock,graph){
       note(id,'فروش سپیدار','ردیف فروش قابل تخصیص برای این شاخه پیدا نشد.');
     if(id.startsWith('receipt:')&&!id.startsWith('receipt:missing:')){
       const fields=Object.fromEntries(detail.fields);
-      const receipt=Number(fields['تعداد واقعی رسید']),sold=Number(fields['جمع فاکتورهای فروش']);
+      const receipt=Number(fields['تعداد رسید']),sold=Number(fields['جمع فروش‌های متصل']);
       if(!Number.isFinite(receipt)||receipt<=0)
         note(id,'تعداد رسید','تعداد واقعی رسید سپیدار نامشخص است.');
       else if(receipt<remaining)
