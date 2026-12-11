@@ -180,6 +180,11 @@ function selectInboundByStock(report){
       const supplier=!!norm(doc.issuer)&&norm(doc.issuer)===norm(stock.issuer);
       const receiptEqual=receiptQtyByStock.get(String(stock._id))?.has(qty)===true;
       const fourEqual=qty===max&&perfectQtyByStock.get(String(stock._id))?.has(qty)===true;
+      const groups=saleGroups.get(String(stock._id))||new Map();
+      const singleInvoice=qty===max&&[...groups.values()].some(g=>g.receipt===qty&&
+        g.sales.some(row=>Number(row.qty)===qty));
+      const singleReceipt=qty===max&&[...groups.values()].some(g=>g.receipt===qty&&
+        chooseSaleInvoices(g.sales,qty).complete);
       // First priority: stock = IMED = Sepidar receipt = sum of sales.
       // Smaller IMED distributions remain valid when source totals reconcile.
       const score=InboundMatchingStrategy.score({
@@ -187,17 +192,22 @@ function selectInboundByStock(report){
         modelMatch:link.model_match===true,supplierMatch:link.supplier_match===true,
         ircEqual:String(stock.irc||'')===String(doc.irc||link.irc||''),
         approved:doc.approved===true
-      });
+      })+(fourEqual&&singleInvoice?200000:fourEqual&&singleReceipt?100000:0);
       if(!unique.has(id)||score>unique.get(id).score)
-        unique.set(id,{...link,inbound_line_id:id,qty,score,receiptEqual,fourEqual});
+        unique.set(id,{...link,inbound_line_id:id,qty,score,receiptEqual,fourEqual,singleReceipt,singleInvoice});
     }
     return [...unique.values()].sort((a,b)=>b.score-a.score||b.qty-a.qty);
   }
   const ranked=roots.map(stock=>({stock,candidates:options(stock)}));
-  ranked.sort((a,b)=>a.candidates.length-b.candidates.length||
+  // Lexicographic priority: four-count equality first, then exact IMED
+  // quantity, then fewer ambiguous choices. Greedy ordering is provisional;
+  // a global optimizer must still settle inter-stock conflicts.
+  ranked.sort((a,b)=>Number(b.candidates.some(c=>c.fourEqual))-
+    Number(a.candidates.some(c=>c.fourEqual))||
     Number(b.candidates.some(c=>c.qty===Number(b.stock.remaining)))-
     Number(a.candidates.some(c=>c.qty===Number(a.stock.remaining)))||
-    Number(a.stock.remaining)-Number(b.stock.remaining));
+    a.candidates.length-b.candidates.length||
+    Number(b.stock.remaining)-Number(a.stock.remaining));
   const used=new Set(),reserved=new Map(),chosen=new Map();
   for(const {stock,candidates} of ranked){
     const max=Number(stock.remaining),free=candidates.filter(c=>!used.has(c.inbound_line_id));
