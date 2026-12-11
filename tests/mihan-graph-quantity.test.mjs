@@ -23,13 +23,15 @@ test('all equal quantities have highest priority and a green four-level path',()
  const r=fixture(100,100,100,100),g=graph(r);
  assert.equal(selected(r).length,1);
  assert.equal(g.summary.bestRoutes,1);
- assert.deepEqual(g.elements.filter(x=>x.group==='nodes'&&x.classes==='best').map(x=>x.data.id),
+ assert.equal(g.summary.perfectRoutes,1);
+ assert.deepEqual(g.elements.filter(x=>x.group==='nodes'&&(x.classes==='best'||x.classes==='perfect')).map(x=>x.data.id),
   ['stock','inbound:0','receipt:rec1','sale:rec1:0']);
 });
 test('a smaller IMED distribution with an equally sized receipt and sales is valid',()=>{
  const r=fixture(100,60,60,60);
  assert.equal(selected(r).length,1);
  assert.equal(graph(r).summary.bestRoutes,1);
+ assert.equal(graph(r).summary.perfectRoutes,0);
 });
 test('distribution above the remaining stock is excluded, but remains a grey candidate',()=>{
  const r=fixture(100,150,150,100),g=graph(r);
