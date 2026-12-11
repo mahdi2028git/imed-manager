@@ -181,6 +181,42 @@ function graphXmlBatchPlan(invoices,maxFiles=8,maxRows=3000,maxBytes=2000000){
  return chosen.all.map(({items,review})=>({review,invoices:items.map(x=>x.inv),rows:items.reduce((n,x)=>n+x.rows,0)}));
 }
 
+
+const stockTotalsCache=new WeakMap();
+function graphStockTotals(data,full){
+ const stocks=new Map();for(const s of data.stock||[]){const qty=Number(s.remaining),id=String(s._id??'');if(id&&Number.isFinite(qty)&&qty>0&&!stocks.has(id))stocks.set(id,qty);}
+ const balance=[...stocks.values()].reduce((a,b)=>a+b,0),found=new Set(),unknown=new Set(),selectedInvoices=new Set(),seen=new Set(),used=new Map();
+ const details=full.details||{},key=id=>{const fields=details[id]?.fields||[];return graphInvoiceIdentity(fields);};
+ const nodes=new Set((full.elements||[]).filter(n=>n.group==='nodes'&&n.data.kind==='sale').map(n=>n.data.id));
+ for(const id of nodes){const invoice=key(id);if(invoice)found.add(invoice);else unknown.add(id);}
+ let reduction=0,invalidClaims=0;
+ for(const c of full.exportClaims||[]){const qty=Number(c.qty),sid=String(c.stock_id),invoice=key(c.sale);if(!nodes.has(c.sale)||seen.has(c.sale)||!Number.isSafeInteger(qty)||qty<=0||!stocks.has(sid)||(used.get(sid)||0)+qty>stocks.get(sid)){invalidClaims++;continue;}
+  seen.add(c.sale);used.set(sid,(used.get(sid)||0)+qty);reduction+=qty;if(invoice)selectedInvoices.add(invoice);
+ }
+ return {stockCount:stocks.size,balance,invoices:found.size,unknown:unknown.size,selectedInvoices:selectedInvoices.size,reduction,remaining:balance-reduction,percent:balance>0?100*reduction/balance:0,invalidClaims};
+}
+function graphStockSummaryRender(data,full){
+ const box=E('graphStockTotals');if(!box)return;
+ if(!data){box.replaceChildren(el('p','ابتدا گزارش انبار را دریافت کنید.'));return;}
+ try{
+  let stats=stockTotalsCache.get(data);if(full||!stats){stats=graphStockTotals(data,full||buildAllStockGraph(data,(data.stock||[]).filter(s=>Number(s.remaining)>0)));stockTotalsCache.set(data,stats);}
+  const h=el('h3','خلاصه کل انبار مجازی و فاکتورهای درخت');h.style.cssText='font-size:16px;margin:0 0 10px';
+  const grid=el('div');grid.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px';
+  for(const [label,value] of [['مانده کل انبار مجازی',fa(stats.balance)+' عدد'],['فاکتورهای یکتای پیدا شده',fa(stats.invoices)+' فاکتور'],['کاهش پیشنهادی انبار',fa(stats.reduction)+' عدد'],['درصد کاهش پیشنهادی',stats.percent.toLocaleString('fa-IR',{maximumFractionDigits:2})+'٪'],['مانده پس از کاهش',fa(stats.remaining)+' عدد'],['فاکتورهای دارای مسیر منتخب',fa(stats.selectedInvoices)+' فاکتور']]){
+   const card=el('div');card.style.cssText='border:1px solid #dce5ef;border-radius:9px;padding:12px;background:#f7faff;min-width:0';const title=el('small',label),v=el('strong',value);title.style.cssText='display:block;color:#52677d;font-size:12px';v.style.cssText='display:block;margin-top:8px;font-size:19px;color:#174e91;overflow-wrap:anywhere';card.append(title,v);grid.append(card);
+  }
+  const note=el('p','مبنای گزارش: '+(data.summary?.snapshot||'نامشخص')+' | '+fa(stats.stockCount)+' انبار با مانده مثبت. کاهش فقط از مسیرهای منتخب بدون تکرار محاسبه شده؛ به معنی ثبت یا تأیید آیمد نیست.'+(stats.unknown?' '+fa(stats.unknown)+' ردیف با شماره/دوره نامشخص در تعداد فاکتورهای یکتا محاسبه نشده.':'')+(stats.invalidClaims?' هشدار: '+fa(stats.invalidClaims)+' مسیر ناسازگار از جمع کاهش حذف شد.':''));
+  note.style.cssText='font-size:12px;color:#52677d;margin:10px 0 0;line-height:1.9';box.replaceChildren(h,grid,note);
+ }catch(e){box.replaceChildren(el('p','محاسبه خلاصه انبار ممکن نشد: '+e.message));}
+}
+let graphTotalsTimer=0;
+function scheduleGraphStockTotals(data){
+ const box=E('graphStockTotals');if(!box)return;clearTimeout(graphTotalsTimer);
+ if(stockTotalsCache.has(data)){graphStockSummaryRender(data);return;}
+ box.replaceChildren(el('p','در حال محاسبه خلاصه کل انبار و مسیرهای منتخب…'));
+ graphTotalsTimer=setTimeout(()=>{if((liveReport||storedReport)===data)graphStockSummaryRender(data);},150);
+}
+
 function graphXmlFooter(){
  const panel=E('graphPanel');if(!panel||E('graphXmlFooter'))return;
  const box=el('section'),good=el('button','دریافت XML بدون خطای محلی'),bad=el('button','دریافت XML برای بررسی'),batch=el('button','آماده‌سازی تا ۸ XML بررسی'),links=el('div'),status=el('p','خروجی کل درختواره (همه انبارها)؛ تأیید زنده آیمد انجام نشده است.');
@@ -191,7 +227,7 @@ function graphXmlFooter(){
    try{
     const base=liveReport||storedReport;if(!base)throw Error('گزارش مبنا یافت نشد');
     // Export uses original report and original dates; graph-only edits do not rewrite XML.
-    const full=buildAllStockGraph(base,(base.stock||[]).filter(s=>Number(s.remaining)>0));
+    const full=buildAllStockGraph(base,(base.stock||[]).filter(s=>Number(s.remaining)>0));graphStockSummaryRender(base,full);
     const call=async(url,body)=>{const res=await fetch(url,{credentials:'same-origin',cache:'no-store',...(body?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}:{})});const j=await res.json();if(!res.ok)throw Error(j.error||'دریافت مرجع ناموفق');return j;};
     const freshness=await call('/api/mihan-daily-files');const sameRun=String(base.run_id||base.summary?.run_id||'')===String(freshness.run_id||'')&&String(base.summary?.snapshot||'')===String(freshness.snapshot||'');if(review===false&&(!freshness.ready_for_daily_xml||!sameRun)){status.textContent=freshness.message+(sameRun?'':' گزارش گراف با نسخه فعال یکسان نیست؛ آن را دوباره دریافت کنید.');return;}const dailyWarning=freshness.ready_for_daily_xml&&sameRun?'':' | فقط بررسی گزارش قدیمی/اعمال‌نشده';
     const current=await call('/api/mihan-xml-review');
@@ -213,7 +249,7 @@ function graphXmlFooter(){
     const url=URL.createObjectURL(new Blob([xml],{type:'application/xml;charset=utf-8'}));const a=el('a');a.href=url;a.download=review?'MIHAN_GRAPH_REVIEW_ONLY.xml':'MIHAN_GRAPH_PRECHECK.xml';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
    }catch(e){status.textContent='خروجی تولید نشد: '+(e.message||'خطای بررسی');}finally{good.disabled=bad.disabled=batch.disabled=false;}
  }
- good.onclick=()=>run(false);bad.onclick=()=>run(true);batch.onclick=()=>run('batch');box.append(good,bad,batch,status,links);panel.append(box);
+ good.onclick=()=>run(false);bad.onclick=()=>run(true);batch.onclick=()=>run('batch');const totals=el('section');totals.id='graphStockTotals';totals.style.cssText='width:100%;margin-top:8px;border-top:1px solid #dce5ef;padding-top:12px;direction:rtl';totals.append(el('p','ابتدا گزارش انبار را دریافت کنید.'));box.append(good,bad,batch,status,links,totals);panel.append(box);
 }
 
 const ReceiverReferenceSpecification=Object.freeze({
@@ -2154,7 +2190,7 @@ layout();E('graphStatus').textContent='انبار ← سند آیمد ← رسی
 if(!graphData.details[selectedNode])selectedNode=overview?'overview:root':'stock';showDetails(selectedNode);
 const item=cy.getElementById(selectedNode);if(item.length)item.select();
 }
-function refresh(data,filtered){storedReport=data;storedRoots=filtered||[];report=graphWorkingReport(liveReport||data);const search=(E('search')?.value||'').trim().toLowerCase(),mode=E('filter')?.value||'all';const {byStock,quantityByStock:use}=getSalesIndex(report);const eligible=(Array.isArray(report.stock)?report.stock:storedRoots).map(r=>({...r,allocated:use.get(String(r._id))||0,projected_remaining:Number(r.remaining)-(use.get(String(r._id))||0)}));allRoots=eligible.filter(r=>Number(r.remaining)>0);roots=allRoots.filter(r=>(mode==='all'||(mode==='allocated'?r.allocated>0:!r.allocated))&&(!search||[r.inventory_code,r.irc,r.item_name,r.issuer].join(' ').toLowerCase().includes(search)||(byStock.get(String(r._id))||[]).some(a=>[a.invoice_no,a.purchase_no,a.customer,a.receipt_id].join(' ').toLowerCase().includes(search))||((report.inbound_by_stock||{})[r._id]||[]).some(a=>String(a.document_no||'').toLowerCase().includes(search))));const sel=E('graphStock');if(!sel)return;const previous=selected;sel.replaceChildren();for(const r of allRoots){const opt=el('option',String(r.item_name||'نام کالا نامشخص')+' | مانده '+fa(r.remaining)+' | انبار '+fa(r.inventory_code));opt.value=String(r._id);sel.append(opt)}selected=allRoots.some(x=>String(x._id)===previous)?previous:String(allRoots[0]?._id||'');if(previous!==selected){closed.clear();selectedNode='stock'}sel.value=selected;render();E('graphSource').textContent=liveReport?'گزارش فعال ثبت‌شده · تاریخ داده '+(liveReport.summary?.snapshot||''):'گزارش ذخیره‌شده · تاریخ داده '+(data.summary?.snapshot||'');if(!liveAttempted)liveAttempted=true}
+function refresh(data,filtered){storedReport=data;storedRoots=filtered||[];report=graphWorkingReport(liveReport||data);const search=(E('search')?.value||'').trim().toLowerCase(),mode=E('filter')?.value||'all';const {byStock,quantityByStock:use}=getSalesIndex(report);const eligible=(Array.isArray(report.stock)?report.stock:storedRoots).map(r=>({...r,allocated:use.get(String(r._id))||0,projected_remaining:Number(r.remaining)-(use.get(String(r._id))||0)}));allRoots=eligible.filter(r=>Number(r.remaining)>0);roots=allRoots.filter(r=>(mode==='all'||(mode==='allocated'?r.allocated>0:!r.allocated))&&(!search||[r.inventory_code,r.irc,r.item_name,r.issuer].join(' ').toLowerCase().includes(search)||(byStock.get(String(r._id))||[]).some(a=>[a.invoice_no,a.purchase_no,a.customer,a.receipt_id].join(' ').toLowerCase().includes(search))||((report.inbound_by_stock||{})[r._id]||[]).some(a=>String(a.document_no||'').toLowerCase().includes(search))));const sel=E('graphStock');if(!sel)return;const previous=selected;sel.replaceChildren();for(const r of allRoots){const opt=el('option',String(r.item_name||'نام کالا نامشخص')+' | مانده '+fa(r.remaining)+' | انبار '+fa(r.inventory_code));opt.value=String(r._id);sel.append(opt)}selected=allRoots.some(x=>String(x._id)===previous)?previous:String(allRoots[0]?._id||'');if(previous!==selected){closed.clear();selectedNode='stock'}sel.value=selected;render();scheduleGraphStockTotals(liveReport||storedReport);E('graphSource').textContent=liveReport?'گزارش فعال ثبت‌شده · تاریخ داده '+(liveReport.summary?.snapshot||''):'گزارش ذخیره‌شده · تاریخ داده '+(data.summary?.snapshot||'');if(!liveAttempted)liveAttempted=true}
 async function loadLive(){
   if(livePending)return;
   const b=E('graphLiveRefresh'),source=E('graphSource');
