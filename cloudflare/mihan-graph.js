@@ -1922,5 +1922,46 @@ E('roots').hidden=true;
 document.querySelector('[data-tab="tree"]')?.addEventListener('click',()=>requestAnimationFrame(()=>{if(cy&&!E('graphPanel').hidden){cy.resize();if(!overview)cy.fit(undefined,32)}}));
 if(typeof ResizeObserver!=='undefined'){resizeObserver=new ResizeObserver(()=>{if(cy&&E('graphCanvas').offsetWidth)cy.resize()});resizeObserver.observe(E('graphCanvas'));}
 }
-init();window.MihanGraph={refresh};
+
+function graphDailyUploadControls(){
+ const panel=E('workspacePanel');if(!panel||E('dailyUploadPanel'))return;
+ const box=el('section');box.id='dailyUploadPanel';box.style.cssText='padding:14px;border:1px solid #dce5ef;border-radius:12px;background:white;margin:12px 0';
+ const title=el('h3','به‌روزرسانی روزانه فایل‌ها'),notice=el('p','سه گزارش انبار را همزمان انتخاب کنید. اگر سپیدار یا اسناد دریافتی تغییری نکرده‌اند نیازی به بارگذاری دوباره نیست. نتیجه بررسی XMLهای قبلی را نیز بارگذاری کنید. ذخیره فایل به معنی بازسازی گزارش فعال نیست.');
+ const status=el('p','در حال بررسی فایل‌های ذخیره‌شده…');status.setAttribute('role','status');
+ const info=el('div'),form=el('div');form.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:10px';
+ const inputs={};
+ for(const [key,label,multi] of [['sales','فروش و رسیدهای انبار سپیدار',false],['stock','سه گزارش انبار مجازی آیمد',true],['inbound','اسناد توزیعی دریافتی (در صورت تغییر)',false],['results','گزارش تجمیعی نتایج XML قبلی',false]]){
+  const cell=el('label',label),input=el('input');input.type='file';input.accept='.xlsx,.xls,.xlsm,.csv';input.multiple=multi;input.style.cssText='display:block;width:100%;margin:6px 0';inputs[key]=input;cell.append(input);form.append(cell);
+ }
+ const save=el('button','ذخیره فایل‌های جدید برای تطبیق'),reload=el('button','بررسی آخرین فایل‌ها');save.type=reload.type='button';
+ const actions=el('div');actions.style.cssText='display:flex;flex-wrap:wrap;gap:8px;margin:12px 0';actions.append(save,reload);
+ box.append(title,notice,form,actions,status,info);panel.prepend(box);
+ const labels={daily_sepidar:'سپیدار',daily_stock_1:'انبار ۱',daily_stock_2:'انبار ۲',daily_stock_3:'انبار ۳',daily_inbound:'اسناد دریافتی',daily_xml_results:'نتایج XML'};
+ async function call(body){const res=await fetch('/api/mihan-daily-files',{credentials:'same-origin',cache:'no-store',...(body?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}:{})});const j=await res.json();if(!res.ok)throw Error(j.error||'ارتباط ناموفق');return j;}
+ async function show(){try{const data=await call();info.replaceChildren();const list=new Map((data.files||[]).map(f=>[f.kind,f]));for(const [kind,label] of Object.entries(labels)){const f=list.get(kind);info.append(el('p',label+' — '+(f?f.filename+' | '+new Date(f.updated_at).toLocaleString('fa-IR'):'هنوز فایل جدید ذخیره نشده')));}status.textContent=data.message;}catch(e){status.textContent=e.message;}}
+ reload.onclick=show;
+ save.onclick=async()=>{
+  const stock=[...inputs.stock.files];
+  if(stock.length&&stock.length!==3){status.textContent='هر سه گزارش انبار مجازی را همزمان انتخاب کنید.';return;}
+  if(new Set(stock.map(f=>f.name)).size!==stock.length){status.textContent='سه فایل انبار باید نام متفاوت داشته باشند.';return;}
+  const files=[['daily_sepidar',inputs.sales.files[0]],...stock.map((f,i)=>['daily_stock_'+(i+1),f]),['daily_inbound',inputs.inbound.files[0]],['daily_xml_results',inputs.results.files[0]]].filter(x=>x[1]);
+  if(!files.length){status.textContent='حداقل یک فایل جدید انتخاب کنید.';return;}
+  if(files.some(([,f])=>!f.size||f.size>8*1024*1024||!/\.(xlsx|xls|xlsm|csv)$/i.test(f.name))){status.textContent='فقط گزارش Excel یا CSV تا ۸ مگابایت برای هر فایل پذیرفته می‌شود.';return;}
+  save.disabled=reload.disabled=true;
+  try{
+   const meta=[];
+   for(const [kind,f] of files){
+    status.textContent='در حال دریافت '+f.name+'…';
+    const bytes=new Uint8Array(await f.arrayBuffer()),version=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join(''),size=bytes.length,chunkSize=262144,chunks=Math.ceil(size/chunkSize);
+    for(let i=0;i<chunks;i++){const part=bytes.subarray(i*chunkSize,Math.min(size,(i+1)*chunkSize));let s='';for(let j=0;j<part.length;j+=8192)s+=String.fromCharCode(...part.subarray(j,j+8192));await call({op:'chunk',kind,version,index:i,filename:f.name,data:btoa(s)});status.textContent='دریافت '+f.name+' — '+(i+1)+' از '+chunks;}
+    meta.push({kind,version,filename:f.name,size,chunks});
+   }
+   const result=await call({op:'commit',files:meta});if(!result.ok)throw Error('ذخیره کامل انجام نشد');
+   Object.values(inputs).forEach(i=>i.value='');await show();
+  }catch(e){status.textContent='به‌روزرسانی انجام نشد: '+e.message+'؛ گزارش فعال تغییر نکرد.';}finally{save.disabled=reload.disabled=false;}
+ };
+ show();
+}
+
+init();if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',graphDailyUploadControls,{once:true});else graphDailyUploadControls();window.MihanGraph={refresh};
 })();
