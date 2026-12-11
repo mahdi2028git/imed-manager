@@ -11,4 +11,15 @@ if(receiptTable){
     source_row:r.source_row,source:r.source
   };
 }
+// A receiver reference is only a preliminary coding check, not live
+// authorization for this supplier/product/patient in the IMED portal.
+out.receiver_reference={};
+const receiverCodes=[...new Set(out.allocation.map(x=>String(x.receiver_code||'').trim()).filter(Boolean))];
+if(receiverCodes.length){
+ const sql='SELECT receiver_code,name,status,eligible_reference,nature FROM imed_receiver_coding WHERE receiver_code IN ('+
+    receiverCodes.map(()=>'?').join(',')+')';
+ const verified=await env.DB.prepare(sql).bind(...receiverCodes).all();
+ out.receiver_reference=Object.fromEntries(verified.results.map(x=>[String(x.receiver_code),{
+   name:x.name,status:x.status,eligible_reference:x.eligible_reference,nature:x.nature}]));
+}
 return json(out);}

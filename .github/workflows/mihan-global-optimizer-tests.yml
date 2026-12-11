@@ -1,0 +1,47 @@
+name: Mihan global CP-SAT regression (read-only, no deploy)
+on:
+  push:
+    branches:
+      - feature/mihan-global-residual-cpsat-20261211
+  pull_request:
+    paths:
+      - 'tools/mihan_cpsat_optimizer.py'
+      - 'tools/requirements-mihan-optimizer.txt'
+      - 'tests/test_mihan_cpsat.py'
+      - '.github/workflows/mihan-global-optimizer-tests.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  all-javascript-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install current project dependencies
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: JavaScript syntax checks
+        run: node --check cloudflare/mihan-graph.js
+      - name: Run every registered Node unit test
+        run: npm test
+      - name: No deployment or data mutations
+        run: echo "Read-only unit tests complete"
+  global-matcher:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install isolated CP-SAT solver
+        run: python -m pip install -r tools/requirements-mihan-optimizer.txt
+      - name: Syntax and source provenance validation
+        run: python -m compileall -q tools/mihan_cpsat_optimizer.py tests/test_mihan_cpsat.py
+      - name: Exercise global constraints, equality priority and all seven gates
+        run: python -m unittest discover -s tests -p 'test_mihan_cpsat.py' -v
+      - name: Never deploy or modify operational inventory
+        run: echo "CP-SAT tests completed; no Cloudflare, IMED, or Sepidar writes"

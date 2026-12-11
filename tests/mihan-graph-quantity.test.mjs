@@ -164,3 +164,55 @@ test('missing quantity never becomes a false complete green route',()=>{
  assert.equal(g.summary.perfectRoutes,0);
  assert.ok(g.elements.find(e=>e.data?.id==='receipt:rec1').data.label.includes('مقدار اصلی (دریافتی): نامشخص'));
 });
+
+test('IMED child exactly equal to remaining stock is green even before whole path is complete',()=>{
+ const r=fixture(100,100,100,60),g=graph(r);
+ assert.equal(g.summary.perfectRoutes,0);
+ assert.equal(g.elements.find(e=>e.data?.id==='inbound:0').classes,'equal-parent');
+ assert.equal(g.elements.find(e=>e.data?.id==='edge:inbound:0').classes,'equal-parent');
+ assert.equal(g.elements.find(e=>e.data?.id==='receipt:rec1').classes,'equal-parent');
+ assert.equal(g.elements.find(e=>e.data?.id==='sale:rec1:0').classes,'alternative');
+});
+test('only the sale matching its actual Sepidar parent receipt is green',()=>{
+ const r=fixture(100,100,80,80),g=graph(r);
+ assert.equal(g.summary.perfectRoutes,0);
+ assert.equal(g.elements.find(e=>e.data?.id==='inbound:0').classes,'equal-parent');
+ assert.equal(g.elements.find(e=>e.data?.id==='receipt:rec1').classes,'alternative');
+ assert.equal(g.elements.find(e=>e.data?.id==='sale:rec1:0').classes,'equal-parent');
+ assert.equal(g.elements.find(e=>e.data?.id==='edge:sale:rec1:0').classes,'equal-parent');
+});
+test('one invoice smaller than its receipt is not locally green',()=>{
+ const r=fixture(100,60,60,40),g=graph(r);
+ assert.equal(g.summary.bestRoutes,0);
+ assert.equal(g.elements.find(e=>e.data?.id==='inbound:0').classes,'alternative');
+ assert.equal(g.elements.find(e=>e.data?.id==='receipt:rec1').classes,'equal-parent');
+ assert.equal(g.elements.find(e=>e.data?.id==='sale:rec1:0').classes,'alternative');
+});
+test('matching quantities on unselected alternative IMED document do not create a green approval',()=>{
+ const r=fixture(100,100,100,100);
+ r.inbound_documents.push({_id:'doc2',qty:100,document_no:'ALT100',approved:false,
+  irc:r.stock[0].irc,product_name:r.stock[0].item_name});
+ r.inbound_by_stock.stock1.push({inbound_line_id:'doc2',qty:100,document_no:'ALT100'});
+ const g=graph(r);
+ const alt=g.elements.find(e=>e.group==='nodes'&&e.data.kind==='review'&&e.data.label.includes('ALT100'));
+ assert.ok(alt);
+ assert.equal(alt.classes,'alternative');
+});
+
+test('virtual inventory root always uses the blue Cytoscape style, after all green states',()=>{
+ const strong=source.indexOf("{selector:'node.perfect'");
+ const blue=source.lastIndexOf("{selector:'node[kind = \"stock\"],node[kind = \"stockzero\"]'");
+ assert.ok(strong>0&&blue>strong,'blue root style must override green status');
+ assert.ok(source.slice(blue,blue+220).includes("'background-color':'#bfdbfe'"));
+ assert.ok(source.slice(blue,blue+220).includes("'border-color':'#2563eb'"));
+});
+test('canvas renders even completed green stock roots blue, while leaving edges green',()=>{
+ assert.ok(source.includes("const rootStock=d.kind==='stock'||d.kind==='stockzero'"));
+ assert.ok(source.includes("ctx.fillStyle=rootStock?'#bfdbfe'"));
+ assert.ok(source.includes("ctx.strokeStyle=rootStock?(warn?'#b91c1c':'#2563eb')"));
+ assert.ok(source.includes("e.classes==='perfect'?'#066e37'"),'matched edges stay dark green');
+});
+test('inventory with an issue remains blue with a red warning border',()=>{
+ assert.ok(source.includes("node[kind = \"stock\"][issueCount > 0],node[kind = \"stockzero\"][issueCount > 0]"));
+ assert.ok(source.includes("'background-color':'#bfdbfe','border-color':'#b91c1c'"));
+});
