@@ -955,7 +955,7 @@ function buildAllStockGraph(data,stocks){
     // Only a receiver code confirmed ACTIVE and eligible in the official
     // reference can make this selected sales node green. Missing or unchecked
     // codes do not inherit the green status from a balanced quantity path.
-    if(c.receiverState==='verified')green(c.receipt,c.sale,cls);
+    if(c.receiverState==='verified'&&c.dateLag!==null)green(c.receipt,c.sale,cls);
     else {
       const issue=c.receiverState==='missing'||c.receiverState==='invalid';
       const cls=issue?'receiver-invalid':'receiver-review';
@@ -1162,10 +1162,13 @@ function renderOverview(){
         const p=pos(e.data.source),q=pos(e.data.target);
         if(!p||!q)continue;
         if(Math.max(p.x,q.x)<left||Math.min(p.x,q.x)>right||Math.max(p.y,q.y)<top||Math.min(p.y,q.y)>bottom)continue;
-        const warn=e.classes==='problem',best=e.classes==='best'||e.classes==='equal-parent',alternate=e.classes==='alternative'||e.classes==='alternative-link';
-        ctx.strokeStyle=warn?'#ce2929':e.classes==='perfect'?'#066e37':best?'#16803e':alternate?'#aeb6c3':'#a5b6c8';
+        const warn=e.classes==='problem'||e.classes==='receiver-invalid',
+          pending=e.classes==='receiver-review',
+          best=e.classes==='best'||e.classes==='equal-parent',
+          alternate=e.classes==='alternative'||e.classes==='alternative-link';
+        ctx.strokeStyle=warn?'#ce2929':pending?'#d97706':e.classes==='perfect'?'#066e37':best?'#16803e':alternate?'#aeb6c3':'#a5b6c8';
         ctx.lineWidth=e.classes==='perfect'?Math.max(4,2.8/sc):best?Math.max(2.5,1.9/sc):Math.max(1.1,1/sc);
-        ctx.setLineDash(warn?[9,7]:alternate?[7,7]:e.classes==='candidate'?[5,6]:[]);
+        ctx.setLineDash(warn?[9,7]:pending?[5,5]:alternate?[7,7]:e.classes==='candidate'?[5,6]:[]);
         ctx.beginPath();ctx.moveTo(p.x-90,p.y);const mid=(p.x+q.x)/2;
         ctx.lineTo(mid,p.y);ctx.lineTo(mid,q.y);ctx.lineTo(q.x+90,q.y);ctx.stroke();
         if(sc>.09){ctx.fillStyle=ctx.strokeStyle;ctx.beginPath();ctx.moveTo(q.x+90,q.y);ctx.lineTo(q.x+100,q.y-5);ctx.lineTo(q.x+100,q.y+5);ctx.closePath();ctx.fill();}
@@ -1175,18 +1178,20 @@ function renderOverview(){
     for(const e of nodes){
       const d=e.data,p=pos(d.id);
       if(!visible(p,left,top,right,bottom))continue;
-      const issue=d.kind==='issue',warn=issue||Number(d.issueCount||0)>0,
+      const issue=d.kind==='issue',
+        warn=issue||Number(d.issueCount||0)>0||e.classes==='receiver-invalid',
+        pending=e.classes==='receiver-review',
         best=e.classes==='best'||e.classes==='perfect'||e.classes==='equal-parent',
         perfect=e.classes==='perfect',alternate=e.classes==='alternative';
       const rootStock=d.kind==='stock'||d.kind==='stockzero';
       const width=issue?155:d.kind==='receipt'?200:185,height=issue?54:d.kind==='receipt'?94:74;
       // A virtual inventory node is ALWAYS the blue starting point.
       // Its selected green route remains green; stock issues keep red outlines.
-      ctx.fillStyle=rootStock?'#bfdbfe':issue?'#b91c1c':warn&&e.classes==='equal-parent'?'#fee2e2':perfect?'#bbf7d0':best?'#dcfce7':warn?'#fee2e2':alternate?'#f0f2f6':(colors[d.kind]||'#e1edff');
+      ctx.fillStyle=rootStock?'#bfdbfe':issue?'#b91c1c':warn?'#fee2e2':pending?'#fef3c7':perfect?'#bbf7d0':best?'#dcfce7':alternate?'#f0f2f6':(colors[d.kind]||'#e1edff');
       ctx.fillRect(p.x-width/2,p.y-height/2,width,height);
       if(showBorders){
         ctx.lineWidth=Math.max(1.6,1.3/sc);
-        ctx.strokeStyle=rootStock?(warn?'#b91c1c':'#2563eb'):warn&&e.classes==='equal-parent'?'#b91c1c':perfect?'#066e37':best?'#16803e':warn?'#b91c1c':alternate?'#9da8b7':(borders[d.kind]||'#7791ac');
+        ctx.strokeStyle=rootStock?(warn?'#b91c1c':'#2563eb'):warn?'#b91c1c':pending?'#d97706':perfect?'#066e37':best?'#16803e':alternate?'#9da8b7':(borders[d.kind]||'#7791ac');
         ctx.strokeRect(p.x-width/2,p.y-height/2,width,height);
       }
       if(showLabels){
@@ -1380,6 +1385,10 @@ cy=window.cytoscape({container:E('graphCanvas'),elements:graphData.elements,layo
 {selector:'.proposed',style:{'line-color':'#3882ab','target-arrow-color':'#3882ab'}},
 {selector:'node.alternative',style:{'background-color':'#edf0f4','border-color':'#9aa8b8','color':'#66788b'}},
 {selector:'edge.alternative, edge.alternative-link',style:{'line-style':'dashed','line-color':'#a6b2bf','target-arrow-color':'#a6b2bf','width':1.3}},
+{selector:'node.receiver-review',style:{'background-color':'#fef3c7','border-color':'#d97706','border-width':3}},
+{selector:'edge.receiver-review',style:{'line-style':'dashed','line-color':'#d97706','target-arrow-color':'#d97706','width':2}},
+{selector:'node.receiver-invalid',style:{'background-color':'#fee2e2','border-color':'#b91c1c','border-width':3}},
+{selector:'edge.receiver-invalid',style:{'line-style':'dashed','line-color':'#b91c1c','target-arrow-color':'#b91c1c','width':2.5}},
 {selector:'node.best',style:{'background-color':'#dcfce7','border-color':'#15803d','border-width':3,'color':'#14532d'}},
 {selector:'edge.best',style:{'line-style':'solid','line-color':'#15803d','target-arrow-color':'#15803d','width':3.2}},
 {selector:'node.perfect',style:{'background-color':'#bbf7d0','border-color':'#065f46','border-width':4,'color':'#064e3b'}},
