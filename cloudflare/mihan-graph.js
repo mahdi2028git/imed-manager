@@ -1233,7 +1233,12 @@ function solvedHorizontalSubgraph(fullGraph){
     keepNodes.add(target);
     if(candidate){
       keepNodes.add(candidate.imed.data.id);
-      keepEdges.add(candidate.edge.data.id);
+      // The unselected candidate is NOT a successful quantity match.
+      // Show its own amber review link, even when another inventory uses
+      // the same real IMED document in a green selected path.
+      statusEdges.push({group:'edges',data:{
+        id:'edge:review-candidate:'+sid,source:sid,target:candidate.imed.data.id
+      },classes:'needs-review'});
     }
     const parent=candidate?.imed.data.id||sid;
     statusEdges.push({group:'edges',data:{
@@ -1408,7 +1413,7 @@ function renderOverview(){
         if(!p||!q)continue;
         if(Math.max(p.x,q.x)<left||Math.min(p.x,q.x)>right||Math.max(p.y,q.y)<top||Math.min(p.y,q.y)>bottom)continue;
         const warn=e.classes==='problem'||e.classes==='receiver-invalid',
-          pending=e.classes==='receiver-review',
+          pending=e.classes==='receiver-review'||e.classes==='needs-review',
           best=e.classes==='best'||e.classes==='equal-parent',
           alternate=e.classes==='alternative'||e.classes==='alternative-link';
         ctx.strokeStyle=warn?'#ce2929':pending?'#d97706':e.classes==='perfect'?'#066e37':best?'#16803e':alternate?'#aeb6c3':'#a5b6c8';
@@ -1425,7 +1430,7 @@ function renderOverview(){
       if(!visible(p,left,top,right,bottom))continue;
       const issue=d.kind==='issue',
         warn=issue||Number(d.issueCount||0)>0||e.classes==='receiver-invalid',
-        pending=e.classes==='receiver-review',
+        pending=e.classes==='receiver-review'||e.classes==='needs-review',
         best=e.classes==='best'||e.classes==='perfect'||e.classes==='equal-parent',
         perfect=e.classes==='perfect',alternate=e.classes==='alternative';
       const rootStock=d.kind==='stock'||d.kind==='stockzero';
