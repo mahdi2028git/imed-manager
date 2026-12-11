@@ -205,5 +205,44 @@ class SourceAndCapacityTests(unittest.TestCase):
 
 
 
+    def test_every_virtual_inventory_has_one_factual_outcome_even_without_sale(self):
+        data = fixture()
+        data["stock"] += [{"id": f"empty{i}", "inventory_code": f"IC{i}",
+                           "remaining": 100} for i in range(296)]
+        link(data, "d0", "r0", "a0")
+        result = optimize(data)
+        self.assertEqual(result["summary"]["stock_count"], 297)
+        self.assertEqual(result["summary"]["outcome_count"], 297)
+        self.assertEqual(result["summary"]["stock_with_sale"], 1)
+        self.assertEqual(result["summary"]["stock_needs_review"], 296)
+        self.assertEqual(len({x["id"] for x in result["stocks"]}), 297)
+        for entry in result["stocks"][1:]:
+            self.assertEqual(entry["outcome"], "needs-review")
+            self.assertEqual(entry["proposed_reduction"], 0)
+            self.assertTrue(entry["outcome_reason"])
+
+    def test_cover_more_stocks_before_increasing_quantity_if_no_exact_four(self):
+        # Exact four-way equality is impossible (source imed/receipt=150;
+        # stock=100). A 60+40 split across TWO stocks must outrank allocating
+        # 100 to one stock, even though both reduce the same total quantity.
+        data = fixture(stock=100, docs=(150,), receipts=(150,), sales=(60, 40))
+        data["stock"].append({"id": "second", "remaining": 100})
+        for a in ("a0", "a1"):
+            link(data, "d0", "r0", a, "s")
+            link(data, "d0", "r0", a, "second")
+        result = optimize(data)
+        self.assertEqual(result["summary"]["exact_four"], 0)
+        self.assertEqual(result["summary"]["stock_with_sale"], 2)
+        self.assertEqual(result["summary"]["proposed_reduction"], 100)
+        self.assertEqual(result["summary"]["outcome_count"], 2)
+        self.assertEqual(result["nodes"]["sale:a0"]["residual_qty"], 0)
+        self.assertEqual(result["nodes"]["sale:a1"]["residual_qty"], 0)
+        self.assertEqual({x["objective"] for x in result["phases"]},
+                         {"full_four_level", "inventories_with_real_sales",
+                          "valid_reduction", "balanced_paths",
+                          "simple_sources", "evidence"})
+
+
+
 if __name__ == "__main__":
     unittest.main()
