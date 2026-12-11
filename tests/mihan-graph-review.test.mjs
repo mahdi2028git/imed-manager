@@ -34,3 +34,17 @@ test('XML export does not use temporary graph dates or uploaded supply lists',()
  assert.match(source,/graphSupplyLists\.clear\(\);try\{full=buildAllStockGraph/);
  assert.match(source,/finally\{for\(const \[k,v\] of savedLists\)graphSupplyLists\.set/);
 })
+
+
+test('eight-file planning preserves whole invoices and separates review risk',()=>{
+ const a=new Function('return '+source.replace(end,'return {graphXmlBatchPlan};})();'))()
+ const inv=Array.from({length:16},(_,i)=>({invoice:'1405_'+i,ready:i<6,errors:i<6?[]:['خطا'],rows:[{fields:{Count:1,InvoiceNo:'1405_'+i},errors:[]}]}))
+ const b=a.graphXmlBatchPlan(inv)
+ assert.equal(b.length,8);assert.equal(b.flatMap(x=>x.invoices).length,16)
+ assert.equal(new Set(b.flatMap(x=>x.invoices.map(y=>y.invoice))).size,16)
+ assert.ok(b.every(x=>x.invoices.every(y=>x.review===!y.ready)))
+ assert.ok(b.findIndex(x=>x.review)>0)
+ assert.throws(()=>a.graphXmlBatchPlan([...inv,inv[0]]))
+ assert.throws(()=>a.graphXmlBatchPlan(inv,2,1))
+ assert.equal(a.graphXmlBatchPlan([]).length,0)
+})

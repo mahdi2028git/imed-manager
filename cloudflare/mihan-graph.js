@@ -156,13 +156,49 @@ function graphXmlSerialize(invoices,review){
  const keys=['TypeID','ReceiverCode','IRC','Count','RialPrice','InvoiceNo','InvoiceDate','InventoryID'];
  return '<?xml version="1.0" encoding="UTF-8"?>\n<QoutaList>\n'+(review?'<!-- فقط بررسی؛ برای آپلود آیمد استفاده نشود -->\n':'')+invoices.flatMap(inv=>inv.rows.map(r=>(review?'<!-- '+comment('فاکتور '+inv.invoice+'؛ '+[...new Set([...inv.errors,...r.errors])].join('؛ '))+' -->\n':'')+'<Qouta>'+keys.map(k=>'<'+k+'>'+esc(r.fields[k])+'</'+k+'>').join('')+'</Qouta>')).join('\n')+'\n</QoutaList>';
 }
+
+function graphXmlBatchPlan(invoices,maxFiles=8,maxRows=3000,maxBytes=2000000){
+ if(!Number.isInteger(maxFiles)||maxFiles<1||maxFiles>8)throw Error('تعداد فایل نامعتبر است');
+ const ids=new Set(),enc=new TextEncoder(),groups=[[],[]];
+ for(const inv of invoices){
+  if(!inv.invoice||ids.has(inv.invoice)||!inv.rows?.length)throw Error('فاکتور تکراری یا ناقص');
+  ids.add(inv.invoice);const review=!inv.ready;
+  const xml=graphXmlSerialize([inv],true),bytes=enc.encode(xml).length;
+  if(inv.rows.length>maxRows||bytes>maxBytes)throw Error('یک فاکتور از سقف فایل بزرگ‌تر است: '+inv.invoice);
+  const errors=new Set([...(inv.errors||[]),...inv.rows.flatMap(r=>r.errors||[])]);
+  const qty=inv.rows.reduce((n,r)=>n+(Number(r.fields?.Count)||0),0);
+  groups[review?1:0].push({inv,bytes,rows:inv.rows.length,risk:errors.size,qty});
+ }
+ for(const g of groups)g.sort((a,b)=>a.risk-b.risk||b.qty-a.qty||String(a.inv.invoice).localeCompare(String(b.inv.invoice)));
+ const pack=(group,target)=>{
+  const bins=[];let bin=[],rows=0,bytes=0;
+  for(let i=0;i<group.length;i++){
+   const x=group[i];if(bin.length&&(bin.length>=Math.ceil(group.length/target)||rows+x.rows>maxRows||bytes+x.bytes>maxBytes)){bins.push(bin);bin=[];rows=0;bytes=0;}
+   bin.push(x);rows+=x.rows;bytes+=x.bytes;
+  }if(bin.length)bins.push(bin);return bins;
+ };
+ const nonempty=groups.filter(g=>g.length).length;if(!nonempty)return [];
+ const count=Math.min(maxFiles,invoices.length);if(count<nonempty)throw Error('گروه‌های بررسی باید جدا باشند');
+ let chosen=null;
+ for(let a=0;a<=count;a++){
+  const b=count-a;if((groups[0].length&&a===0)||(groups[1].length&&b===0)||(!groups[0].length&&a!==0)||(!groups[1].length&&b!==0))continue;
+  const first=groups[0].length?pack(groups[0],a):[],second=groups[1].length?pack(groups[1],b):[];
+  if(first.length+second.length>count)continue;
+  const all=[...first.map(x=>({items:x,review:false})),...second.map(x=>({items:x,review:true}))];
+  const score=all.length*1000000-Math.max(...all.map(x=>x.items.length));
+  if(!chosen||score>chosen.score)chosen={score,all};
+ }
+ if(!chosen)throw Error('سقف هشت فایل کافی نیست؛ خروجی ناقص ساخته نشد');
+ return chosen.all.map(({items,review})=>({review,invoices:items.map(x=>x.inv),rows:items.reduce((n,x)=>n+x.rows,0)}));
+}
+
 function graphXmlFooter(){
  const panel=E('graphPanel');if(!panel||E('graphXmlFooter'))return;
- const box=el('section'),good=el('button','دریافت XML بدون خطای محلی'),bad=el('button','دریافت XML برای بررسی'),status=el('p','خروجی کل درختواره (همه انبارها)؛ تأیید زنده آیمد انجام نشده است.');
- box.id='graphXmlFooter';box.style.cssText='margin-top:12px;padding:12px;border:1px solid #dce5ef;border-radius:10px;display:flex;gap:10px;flex-wrap:wrap;align-items:center';good.type=bad.type='button';status.style.cssText='width:100%;margin:0';status.setAttribute('role','status');
+ const box=el('section'),good=el('button','دریافت XML بدون خطای محلی'),bad=el('button','دریافت XML برای بررسی'),batch=el('button','آماده‌سازی تا ۸ XML بررسی'),links=el('div'),status=el('p','خروجی کل درختواره (همه انبارها)؛ تأیید زنده آیمد انجام نشده است.');
+ box.id='graphXmlFooter';box.style.cssText='margin-top:12px;padding:12px;border:1px solid #dce5ef;border-radius:10px;display:flex;gap:10px;flex-wrap:wrap;align-items:center';good.type=bad.type=batch.type='button';links.style.cssText='width:100%;display:flex;flex-wrap:wrap;gap:12px';status.style.cssText='width:100%;margin:0';status.setAttribute('role','status');
  async function run(review){
    if(!report){status.textContent='ابتدا گزارش درختواره را بارگذاری کنید.';return;}
-   good.disabled=bad.disabled=true;status.textContent='در حال اعتبارسنجی فاکتورها و کدینگ گیرنده…';
+   good.disabled=bad.disabled=batch.disabled=true;for(const a of links.querySelectorAll('a'))URL.revokeObjectURL(a.href);links.replaceChildren();status.textContent='در حال اعتبارسنجی فاکتورها و کدینگ گیرنده…';
    try{
     const base=liveReport||storedReport;if(!base)throw Error('گزارش مبنا یافت نشد');
     // Export uses original report and original dates; experimental graph-only controls do not rewrite XML.
@@ -174,13 +210,20 @@ function graphXmlFooter(){
     reference.receivers=[...new Map(reference.receivers.map(x=>[String(x.receiver_code),x])).values()];
     const inv=graphXmlSplit(base,full,current,reference),ready=inv.filter(x=>x.ready),hold=inv.filter(x=>!x.ready),chosen=review?hold:ready;
     status.textContent=fa(ready.length)+' فاکتور بدون خطای محلی | '+fa(hold.length)+' فاکتور برای بررسی؛ مجوز و سابقه زنده آیمد تأیید نشده.';
+    if(review==='batch'){
+     const batches=graphXmlBatchPlan(inv);
+     if(!batches.length){status.textContent+=' هیچ فاکتوری برای خروجی وجود ندارد.';return;}
+     const prepared=batches.map((b,i)=>{const xml=graphXmlSerialize(b.invoices,true),doc=new DOMParser().parseFromString(xml,'application/xml');if(doc.querySelector('parsererror'))throw Error('ساختار XML نامعتبر است');return {b,i,xml};});
+     for(const {b,i,xml} of prepared){const a=el('a',(i+1)+' · '+fa(b.invoices.length)+' فاکتور · '+fa(b.rows)+' ردیف');a.href=URL.createObjectURL(new Blob([xml],{type:'application/xml;charset=utf-8'}));a.download='MIHAN_'+String(i+1).padStart(2,'0')+'_REVIEW_ONLY.xml';links.append(a);}
+     status.textContent+=' | '+fa(batches.length)+' فایل برای بررسی بر مبنای گزارش '+(base.summary?.snapshot||'بدون تاریخ')+'؛ این فایل‌ها برای آپلود تأیید نشده‌اند.';return;
+    }
     if(!chosen.length){status.textContent+=' این گروه فاکتوری ندارد.';return;}
     const xml=graphXmlSerialize(chosen,review);const doc=new DOMParser().parseFromString(xml,'application/xml');if(doc.querySelector('parsererror'))throw Error('ساختار XML نامعتبر است');
     if(!confirm(review?'فایل بررسی ممکن است کد گیرنده ناقص یا تخصیص نامعتبر داشته باشد؛ در آیمد آپلود نکنید. دانلود شود؟':'فایل فقط بدون خطای محلی است؛ موجودی، مجوز عرضه و سابقه ثبت زنده کنترل نشده‌اند. دانلود شود؟'))return;
     const url=URL.createObjectURL(new Blob([xml],{type:'application/xml;charset=utf-8'}));const a=el('a');a.href=url;a.download=review?'MIHAN_GRAPH_REVIEW_ONLY.xml':'MIHAN_GRAPH_PRECHECK.xml';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
-   }catch(e){status.textContent='خروجی تولید نشد: '+(e.message||'خطای بررسی');}finally{good.disabled=bad.disabled=false;}
+   }catch(e){status.textContent='خروجی تولید نشد: '+(e.message||'خطای بررسی');}finally{good.disabled=bad.disabled=batch.disabled=false;}
  }
- good.onclick=()=>run(false);bad.onclick=()=>run(true);box.append(good,bad,status);panel.append(box);
+ good.onclick=()=>run(false);bad.onclick=()=>run(true);batch.onclick=()=>run('batch');box.append(good,bad,batch,status,links);panel.append(box);
 }
 
 const ReceiverReferenceSpecification=Object.freeze({
@@ -1905,7 +1948,7 @@ async function loadLive(){
     livePending=false;b.disabled=false;b.textContent=previous;
   }
 }
-function init(){if(!E('graphCanvas'))return;graphSupplyControls();graphXmlFooter();
+function init(){if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',graphDailyUploadControls,{once:true});else graphDailyUploadControls();if(!E('graphCanvas'))return;graphSupplyControls();graphXmlFooter();
   const style=el('style');style.textContent="\n  .mihan-overview-bar{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:16px}\n  .mihan-overview-title{display:flex;flex-direction:column;gap:2px;color:#17436d}\n  .mihan-overview-title strong{font-size:16px}\n  .mihan-overview-title span,.mihan-overview-count{font-size:12px;color:#4b647b}\n  .mihan-overview-tree{max-height:none;direction:rtl}\n  .mihan-overview-supplier{background:#fff;border:1px solid #d7e1eb;border-right:4px solid #17639b;margin:11px 0;border-radius:9px;padding:6px 10px}\n  .mihan-overview-supplier>summary{cursor:pointer;display:flex;justify-content:space-between;gap:10px;align-items:center;padding:10px 6px;flex-wrap:wrap;color:#1c405d;list-style:disclosure-closed}\n  .mihan-overview-supplier>summary span{font-size:12px;color:#55768d}\n  .mihan-overview-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(205px,1fr));gap:9px;padding:8px 2px 13px}\n  .mihan-overview-item{display:flex;flex-direction:column;gap:4px;min-height:106px;direction:rtl;text-align:right;color:#233850;white-space:normal;background:#f7fbff;border:1px solid #bfcee0;border-right:4px solid #2975b2;border-radius:8px;padding:9px;cursor:pointer}\n  .mihan-overview-item:hover,.mihan-overview-item:focus-visible{outline:2px solid #1d659b;background:#e8f3ff}\n  .mihan-overview-item strong{font-size:13px}\n  .mihan-overview-item span{font-size:12px;overflow-wrap:anywhere}\n  .mihan-overview-item small{font-size:11px;color:#4b667a}\n  ";document.head.append(style);const overviewButton=el('button','نمای تک‌کد انبار');overviewButton.id='graphOverview';overviewButton.type='button';const fit=E('graphFit');fit?.parentNode?.insertBefore(overviewButton,fit);overviewButton.onclick=()=>{overview=!overview;closed.clear();selectedNode=overview?'overview:root':'stock';overviewButton.textContent=overview?'نمای تک‌کد انبار':'نمای کلی همه انبارها';render();};E('graphLiveRefresh').onclick=loadLive;E('graphStock').onchange=()=>{
   selected=E('graphStock').value;
   if(overview){
@@ -1963,5 +2006,5 @@ function graphDailyUploadControls(){
  show();
 }
 
-init();if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',graphDailyUploadControls,{once:true});else graphDailyUploadControls();window.MihanGraph={refresh};
+init();window.MihanGraph={refresh};
 })();
