@@ -20,7 +20,7 @@ function chooseSaleInvoices(rows,target){
       if(seen.has(key)){duplicateCount++;invalid.push(row);continue;}
       seen.add(key);
     }
-    items.push({...row,qty:amount});
+    items.push(row);
   }
   items.sort((a,b)=>String(a.invoice_date||'').localeCompare(String(b.invoice_date||''))||
     String(a.invoice_no||'').localeCompare(String(b.invoice_no||'')));
@@ -271,50 +271,71 @@ function buildMihanGraph(report, stock, collapsed) {
     }
     return {score,criteria:criteria.length?criteria.join('، '):'بهترین تطبیق ترکیبی در داده‌های موجود'};
   }
-  let bestRoutes=0,perfectRoutes=0,alternativePaths=0,usedStockSales=0;
+  let bestRoutes=0,perfectRoutes=0,alternativePaths=0,usedStockSales=0,selectedSalesTotal=0;
   for(const [key,receipt] of receipts){
     const sales=salesByReceipt.get(key)||[],
-      count=sales.reduce((n,s)=>n+(Number(s.qty)||0),0),
+      allSalesTotal=sales.reduce((n,s)=>n+(Number(s.qty)||0),0),
       receiptCount=qty(receipt.receipt_qty??receipt.quantity??receipt.reserved_initial);
-    const demand=count>0?count:receiptCount;
     const candidates=docs.map((doc,i)=>{
       const rank=scoreReceipt(receipt,doc);
       const number=qty(doc.qty??doc.full?.qty);
       const free=number===null?null:number-(usedByDoc.get(i)||0);
-      return {i,score:rank.score,criteria:rank.criteria,
+      const target=free===null||receiptCount===null?0:Math.min(
+        free,receiptCount,remaining-usedStockSales);
+      const subset=chooseSaleInvoices(sales,target);
+      const exactReceipt=number!==null&&receiptCount!==null&&number===receiptCount;
+      const fourEqual=exactReceipt&&number===remaining&&subset.complete;
+      const tripleEqual=exactReceipt&&subset.complete;
+      return {i,score:rank.score,criteria:rank.criteria,subset,
         allowed:doc.inbound_line_id!=='unresolved'&&number!==null&&number>0&&number<=remaining&&
           doc.full?.approved!==false&&receiptCount!==null&&receiptCount>0&&receiptCount<=remaining,
-        capacity:free!==null&&demand!==null&&demand>0&&demand<=free&&
-          count>0&&count<=remaining&&usedStockSales+count<=remaining,
-        exact:free!==null&&demand!==null&&demand===free,
+        capacity:free!==null&&free>0&&subset.total>0&&
+          subset.total<=free&&subset.total<=receiptCount&&
+          usedStockSales+subset.total<=remaining,
+        fourEqual,tripleEqual,exact:subset.complete,
         selected:selectedIds.has(doc.inbound_line_id)};
-    }).sort((a,b)=>Number(b.selected&&b.allowed&&b.capacity)-
+    }).sort((a,b)=>Number(b.selected&&b.allowed&&b.capacity&&b.fourEqual)-
+        Number(a.selected&&a.allowed&&a.capacity&&a.fourEqual)||
+      Number(b.selected&&b.allowed&&b.capacity&&b.tripleEqual)-
+        Number(a.selected&&a.allowed&&a.capacity&&a.tripleEqual)||
+      Number(b.selected&&b.allowed&&b.capacity)-
         Number(a.selected&&a.allowed&&a.capacity)||
       Number(b.exact&&b.selected)-Number(a.exact&&a.selected)||
+      (b.subset?.total||0)-(a.subset?.total||0)||
       b.score-a.score||a.i-b.i);
     const winner=candidates.find(c=>c.selected&&c.allowed&&c.capacity)||null;
     const fallback=candidates.find(c=>c.allowed&&c.capacity)||candidates[0]||null;
     const match=winner||fallback;
-    const idx=match?.i??0,parent='inbound:'+idx,hasRealSale=sales.length>0&&count>0;
+    const chosenSales=winner?.subset?.chosen||[],chosenSet=new Set(chosenSales),
+      count=winner?.subset?.total||0;
+    const idx=match?.i??0,parent='inbound:'+idx,hasRealSale=chosenSales.length>0&&count>0;
     const matched=!!winner&&hasRealSale;
     if(winner){
-      usedByDoc.set(idx,(usedByDoc.get(idx)||0)+demand);
+      usedByDoc.set(idx,(usedByDoc.get(idx)||0)+count);
       usedStockSales+=count;
+      selectedSalesTotal+=count;
     }
     if(matched){
       if(!receiptGroups.has(idx))receiptGroups.set(idx,[]);
-      receiptGroups.get(idx).push({key,saleCount:sales.length,receiptQty:receiptCount});
+      receiptGroups.get(idx).push({key,saleIndices:sales.flatMap((x,i)=>chosenSet.has(x)?[i]:[]),
+        saleCount:chosenSales.length,receiptQty:receiptCount});
     }
     const receiptId='receipt:'+key;
     if(!closed.has(parent)){
       structural.add(idx);
       add(receiptId,'رسید سپیدار\n'+fmt(receipt.purchase_no||receipt.doc?.[2]||key)+
-        '\nجمع فروش '+fmt(count),'receipt',
+        '\nفروش منتخب '+fmt(count),'receipt',
         [['شماره رسید',receipt.purchase_no||receipt.doc?.[2]||key],
          ['تاریخ رسید سپیدار',receipt.purchase_date||receipt.doc?.[1]],
          ['شرح کالا',receipt.product_name||receipt.item_name],
          ['کد کالا',receipt.product_code],['تعداد رسید',receiptCount],
          ['جمع فروش‌های متصل',count],
+         ['جمع کل فروش‌های نامزد',allSalesTotal],
+         ['تعداد ردیف فروش منتخب',chosenSales.length],
+         ['تعداد ردیف فروش کنارگذاشته‌شده',sales.length-chosenSales.length],
+         ['مانده رسید پس از فروش منتخب',receiptCount===null?'نامشخص':receiptCount-count],
+         ['تعداد ردیف تکراری',winner?.subset?.duplicateCount||0],
+         ['جستجوی محدود احتمالی',winner?.subset?.limited?'بله؛ نیازمند محاسبه دقیق‌تر':'خیر'],
          ['اختلاف رسید و فروش',receiptCount===null?'نامشخص':receiptCount-count],
          ['تعداد رسید ≤ مانده انبار',receiptCount!==null&&receiptCount<=remaining?'بله':'خیر یا نامشخص'],
          ['توزیع آیمد = ورود سپیدار',match?.i!==undefined&&receiptCount!==null&&
@@ -323,7 +344,7 @@ function buildMihanGraph(report, stock, collapsed) {
            (qty(docs[match.i]?.qty??docs[match.i]?.full?.qty)||Infinity)<=remaining?'بله':'خیر یا نامشخص'],
          ['توضیح انتخاب',match?.criteria||'فاقد شاهد کامل'],
          ['امتیاز تطبیق',match?.score??0],
-         ['وضعیت',matched?'نامزد مسیر منتخب؛ سبز فقط پس از تطبیق توزیع، رسید و جمع فروش':
+         ['وضعیت',matched?(winner.subset.complete?'جمع فاکتورها به تعداد هدف رسید':'فروش‌های انتخاب‌شده هنوز تعداد هدف را کامل نمی‌کنند'):
            'مسیر جایگزین/ناقص؛ نیازمند بررسی تعداد و اسناد']],
         parent,winner?'candidate':'alternative');
       if(!closed.has(receiptId)){
@@ -331,15 +352,16 @@ function buildMihanGraph(report, stock, collapsed) {
           add('sale:empty:'+key,'فاکتور فروش پیدا نشد','review',
             [['وضعیت','فاکتور فروش واقعی برای این رسید تخصیص داده نشده']],receiptId,'alternative');
         else for(let j=0;j<sales.length;j++){
-          const sale=sales[j];
+          const sale=sales[j],isChosen=!!winner&&chosenSet.has(sale);
           add('sale:'+key+':'+j,'فاکتور فروش\n'+fmt(sale.invoice_no)+
             '\nتعداد '+fmt(sale.qty),'sale',
             [['شماره فاکتور',sale.invoice_no],['تاریخ فروش',sale.invoice_date],
              ['خریدار',sale.customer],['کد گیرنده',sale.receiver_code],
              ['تعداد تخصیص',sale.qty],['فی ریالی',sale.unit_price_rial],
              ['ردیف سپیدار',sale.sale_line_id],
-             ['وضعیت',matched?'مسیر منتخب در انتظار برابری کل تعداد':'جایگزین/بدون انطباق کامل']],
-            receiptId,winner?'candidate':'alternative');
+             ['جایگاه در پوشش تعداد',isChosen?'در جمع فاکتورهای منتخب':'فاکتور جایگزین؛ فعلاً تخصیص داده نشده'],
+             ['وضعیت',isChosen?'منتخب پیشنهادی؛ کنترل برابری کل در پایان':'جایگزین/تکراری/خارج از سقف']],
+            receiptId,isChosen?'candidate':'alternative');
         }
       }
     }
@@ -391,7 +413,8 @@ function buildMihanGraph(report, stock, collapsed) {
              e.group==='edges'&&e.data.target===receiptId&&e.data.source===node)
             e.classes=choice;
         }
-        for(let k=0;k<saleCount;k++){
+        const matchedInfo=(receiptGroups.get(i)||[]).find(x=>x.key===key);
+        for(const k of matchedInfo?.saleIndices||[]){
           const saleId='sale:'+key+':'+k;
           for(const e of elements){
             if(e.group==='nodes'&&e.data.id===saleId ||
@@ -426,7 +449,9 @@ function buildMihanGraph(report, stock, collapsed) {
   const stockNode=elements.find(e=>e.group==='nodes'&&e.data.id==='stock');
   if(stockNode&&perfectRoutes)stockNode.classes='perfect';
   else if(stockNode&&bestRoutes)stockNode.classes='best';
-  details.stock.fields.push(['تعداد ردیف فروش در مسیرهای منتخب',bestRoutes],
+  details.stock.fields.push(['جمع تعداد فروش‌های منتخب',selectedSalesTotal],
+    ['مانده بعد از جمع فاکتورهای منتخب',Math.max(0,remaining-selectedSalesTotal)],
+    ['تعداد ردیف فروش در مسیرهای منتخب',bestRoutes],
     ['تعداد ردیف فروش در تطبیق کامل چهار مقدار',perfectRoutes],
     ['تعداد ارتباط‌های جایگزین قابل مشاهده',alternativePaths]);
   return {elements,details,summary:{bestRoutes,perfectRoutes,alternatives:alternativePaths,
