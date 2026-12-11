@@ -881,6 +881,7 @@ function layout(){
   }
   let leaf=0;
   function visit(id,depth){
+    if(positions.has(id))return positions.get(id).y;
     const kids=children.get(id)||[];
     const ys=kids.map(child=>visit(child,depth+1));
     const y=ys.length?(Math.min(...ys)+Math.max(...ys))/2:110+(leaf++)*140;
@@ -1550,6 +1551,68 @@ function layoutSolvedHorizontalDAG(nodes,edges,requestedColumns=2){
 }
 let overviewTileColumns=2;
 
+
+function graphInvoiceIdentity(fields){
+ const get=k=>graphNorm(fields?.find(x=>x[0]===k)?.[1]);
+ const number=get('شماره فاکتور'),date=get('تاریخ فروش');
+ const explicit=number.match(/^(\d{4})_(\d+)$/),year=date.match(/^(\d{4})[/-]\d{1,2}[/-]\d{1,2}$/)?.[1];
+ if(explicit&&Number(explicit[1])>=1390&&Number(explicit[1])<=1413)return explicit[1]+'_'+explicit[2];
+ if(/^\d+$/.test(number)&&year&&Number(year)>=1390&&Number(year)<=1413)return year+'_'+number;
+ return null;
+}
+// Display projection ONLY: source nodes, allocation, exportClaims and XML stay unchanged.
+function graphCompactInvoices(nodes,edges,details){
+ const groups=new Map(),alias=new Map(),displayDetails={...details},projected=[];
+ const field=(d,k)=>d?.fields?.find(x=>x[0]===k)?.[1];
+ for(const n of nodes){
+  if(n.data.kind!=='sale'){projected.push(n);continue;}
+  const key=graphInvoiceIdentity(details[n.data.id]?.fields);
+  if(!key){projected.push(n);continue;}
+  if(!groups.has(key))groups.set(key,[]);
+  groups.get(key).push(n);
+ }
+ let merged=0;
+ for(const [key,items] of groups){
+  if(items.length===1){projected.push(items[0]);continue;}
+  merged+=items.length-1;
+  const id='invoice-display:'+key,rows=new Map(),dates=new Set(),customers=new Set(),stocks=new Set(),codes=new Set();
+  let bad=false,pending=false,allGood=true,issueCount=0,conflict=false;
+  for(const n of items){
+   const d=details[n.data.id],row=String(field(d,'ردیف سپیدار')??d?.source_id??n.data.id),date=graphNorm(field(d,'تاریخ فروش')),customer=graphNorm(field(d,'خریدار')??field(d,'نام خریدار')),code=graphNorm(field(d,'کد گیرنده'));
+   if(date)dates.add(date);if(customer)customers.add(customer);if(code)codes.add(code);
+   if(date&&date.slice(0,4)!==key.slice(0,4))conflict=true;
+   for(const s of d?.stock_ids||[])stocks.add(s);
+   const item={qty:n.data.originalQty??field(d,'تعداد تخصیص'),used:n.data.consumedQty??null,price:field(d,'فی ریالی'),date,customer,code};
+   if(!rows.has(row))rows.set(row,{...item,sourceNodes:[n.data.id]});else{const old=rows.get(row);old.sourceNodes.push(n.data.id);if(String(old.qty)!==String(item.qty)||String(old.used)!==String(item.used)||String(old.price)!==String(item.price))conflict=true;}
+   alias.set(n.data.id,id);issueCount+=Number(n.data.issueCount)||0;
+   bad ||= n.classes==='receiver-invalid'||n.data.receiverState==='missing'||n.data.receiverState==='invalid';
+   pending ||= n.classes==='receiver-review'||n.classes==='needs-review'||n.data.receiverState==='unverified'||n.data.receiverState==='unknown';
+   allGood &&= ['perfect','best','equal-parent'].includes(n.classes);
+  }
+  conflict ||= dates.size!==1||customers.size>1||codes.size>1;
+  const finite=x=>x!==null&&x!==undefined&&x!==''&&Number.isFinite(Number(x));
+  const values=[...rows.values()],known=!conflict&&values.every(x=>finite(x.qty)),usedKnown=!conflict&&values.every(x=>finite(x.used));
+  const qty=known?values.reduce((n,r)=>n+Number(r.qty),0):null,used=usedKnown?values.reduce((n,r)=>n+Number(r.used),0):null;
+  const status=bad?'مشکل کد گیرنده':conflict?'مغایرت مشخصات فاکتور':pending||!allGood?'نیازمند بررسی':'مسیر منتخب پیشنهادی';
+  const date=dates.size===1?[...dates][0]:dates.size?'چند تاریخ؛ بررسی شود':'نامشخص';
+  const label='فاکتور '+key+'\n'+invoiceDateLabel(date)+'\n'+fa(rows.size)+' ردیف واقعی'+(qty===null?'':' | تعداد '+fa(qty))+'\n'+(used===null?'':('تخصیص '+fa(used)+' | '))+status;
+  const fields=[['شماره فاکتور',key],['تاریخ فروش',date],['خریدار',[...customers].join('، ')||'نامشخص'],['کد گیرنده',[...codes].join('، ')||'نامشخص'],['تعداد ردیف‌های یکتا',rows.size],['تعداد ردیف‌های نمایش‌داده‌شده',qty??'نامشخص'],['جمع تخصیص پیشنهادی',used??'نامشخص'],['وضعیت',status],['توجه','این کارت فقط نمای تجمیعی ردیف‌های موجود در گراف است؛ تعداد کل سند یا ثبت آیمد نیست']];
+  for(const [row,v] of rows){fields.push(['ردیف سپیدار '+row,'تعداد '+fa(v.qty)+' | فی ریالی '+fa(v.price)+' | تاریخ '+(v.date||'نامشخص')+' | کد گیرنده '+(v.code||'نامشخص')]);for(const source of v.sourceNodes){const original=details[source];for(const [k,val] of original?.fields||[]){if(/^علت |^وضعیت|^کنترل |^اختلاف تاریخ/.test(k))fields.push(['ردیف '+row+' ـ '+k,val]);}}}
+  displayDetails[id]={kind:'sale',label,fields,stock_ids:[...stocks],source_id:key};
+  projected.push({group:'nodes',data:{...items[0].data,id,kind:'sale',label,issueCount:issueCount+(conflict?1:0),invoiceRows:rows.size,originalQty:qty,consumedQty:used},classes:bad?'receiver-invalid':conflict||pending||!allGood?'receiver-review':'best'});
+ }
+ // All distinct receipt connections remain; multiple source lines on the same
+ // connection share an arrow, with count retained on the edge.
+ const resultEdges=[],seen=new Map();
+ for(const e of edges){const source=alias.get(e.data.source)||e.data.source,target=alias.get(e.data.target)||e.data.target;if(source===target)continue;
+  if(source===e.data.source&&target===e.data.target){resultEdges.push(e);continue;}
+  const key=JSON.stringify([source,target,e.classes||'']);const prev=seen.get(key);
+  if(prev){prev.data.sourceLines++;continue;}
+  const copy={...e,data:{...e.data,id:'invoice-arrow:'+resultEdges.length,source,target,sourceLines:1}};seen.set(key,copy);resultEdges.push(copy);
+ }
+ return {nodes:projected,edges:resultEdges,details:displayDetails,merged,invoiceCards:projected.filter(n=>n.data.kind==='sale').length};
+}
+
 function renderOverview(){
   // Global graph is independent of page-level filters. Only its explicit
   // inventory search may narrow the overview; default includes every stock.
@@ -1607,7 +1670,8 @@ function renderOverview(){
   viewport.append(canvas);
   const ctx=canvas.getContext('2d',{alpha:false});
   if(!ctx){E('graphStatus').textContent='نمایش گراف روی این دستگاه در دسترس نیست.';return}
-  const nodes=solved.nodes,edges=solved.edges;
+  const compact=graphCompactInvoices(solved.nodes,solved.edges,graphData.details);graphData={...graphData,details:compact.details};
+  const nodes=compact.nodes,edges=compact.edges;
   const {positions,tiles,tileByNode,columns,graphWidth,graphHeight,componentCount}=
     layoutSolvedHorizontalDAG(nodes,edges,overviewTileColumns);
   let activeTile=tiles[0]||null;
@@ -1790,7 +1854,7 @@ function renderOverview(){
     }
   };
   resize();
-  E('graphStatus').textContent='درخت ردیفی میهن · '+fa(columns)+' گروه در هر ردیف · '+fa(solved.stockCount)+' انبار با مانده مثبت (همه آبی) · '+fa(solved.solvedStocks)+' انبار دارای مسیر فروش · '+fa(solved.reviewedStocks)+' انبار دارای نتیجه بررسی و کسری · '+fa(solved.saleCount)+' فاکتور فروش منتخب · '+fa(solved.reviewSaleCount)+' فروش نامزد بدون تخصیص · '+fa(solved.receiverIssueCount)+' دارای مشکل یا ابهام کد گیرنده · '+fa(nodes.length)+' نود یکتا در چهار ستون · کاهش پیشنهادی '+fa(solved.proposedReduction)+' عدد. مسیر بررسی زرد است، نه تأیید نهایی آیمد.';
+  E('graphStatus').textContent='درخت ردیفی میهن · '+fa(columns)+' گروه در هر ردیف · '+fa(solved.stockCount)+' انبار با مانده مثبت (همه آبی) · '+fa(solved.solvedStocks)+' انبار دارای مسیر فروش · '+fa(solved.reviewedStocks)+' انبار دارای نتیجه بررسی و کسری · '+fa(solved.saleCount)+' فاکتور فروش منتخب · '+fa(solved.reviewSaleCount)+' فروش نامزد بدون تخصیص · '+fa(solved.receiverIssueCount)+' دارای مشکل یا ابهام کد گیرنده · '+fa(nodes.length)+ ' نود یکتا · '+fa(compact.invoiceCards)+' کارت فاکتور (حذف '+fa(compact.merged)+' گره تکراری نمایشی) · کاهش پیشنهادی '+fa(solved.proposedReduction)+' عدد. مسیر بررسی زرد است، نه تأیید نهایی آیمد.';
   const categories=Object.entries(graphData.categories).sort((a,b)=>b[1]-a[1]);
   E('graphDetails').replaceChildren(el('h4','همه انبارها، هر انبار یک نتیجه'),el('p','نمای افقی از راست به چپ: انبار مجازی آبی ← سند واقعی آیمد ← رسید با مقدار اصلی ← فروش منتخب. همه فروش‌های واقعی پیدا‌شده، حتی فروش‌های دارای مشکل کد گیرنده، نمایش داده می‌شوند. مسیر قرمز یا زرد صرفاً نامزد بررسی است و از موجودی کسر نمی‌شود. آن گره فاکتور فروش نیست. درخت‌های مستقل کنار هم در ردیف‌ها هستند. درخت‌های دارای سند مشترک یک گروه هستند؛ با انتخاب تعداد درخت در ردیف، کشیدن و بزرگ‌نمایی جزئیات را ببینید.'));
   if(categories.length)E('graphDetails').append(el('p','دلایل هشدار: '+categories.slice(0,10).map(([key,n])=>key+' '+fa(n)).join('، ')));
@@ -1898,7 +1962,7 @@ const s=allRoots.find(x=>String(x._id)===selected);if(!s){if(cy){cy.destroy();cy
 if(E('graphGlobalSelectedOnly'))E('graphGlobalSelectedOnly').hidden=true;
 if(typeof window.cytoscape!=='function'){E('graphStatus').textContent='نمای گرافیکی در دسترس نیست. از نمای فهرستی استفاده کنید.';E('graphList').checked=true;E('roots').hidden=false;return}
 if(cy){cy.destroy();cy=null}
-const canvas=E('graphCanvas');canvas.style.cssText='';canvas.replaceChildren();graphData=buildMihanGraph(report,s,closed);const audited=auditStockGraph(report,s,graphData);addProblemChildren(graphData);
+const canvas=E('graphCanvas');canvas.style.cssText='';canvas.replaceChildren();graphData=buildMihanGraph(report,s,closed);const audited=auditStockGraph(report,s,graphData);addProblemChildren(graphData);const compact=graphCompactInvoices(graphData.elements.filter(e=>e.group==='nodes'),graphData.elements.filter(e=>e.group==='edges'),graphData.details);graphData={...graphData,elements:[...compact.nodes,...compact.edges],details:compact.details};
 cy=window.cytoscape({container:E('graphCanvas'),elements:graphData.elements,layout:{name:'preset'},minZoom:0.08,maxZoom:3.5,boxSelectionEnabled:false,style:[
 {selector:'node',style:{'label':'data(label)','background-color':'#f1f5f9','border-width':2,'border-color':'#94a3b8','shape':'round-rectangle','width':190,'height':82,'text-wrap':'wrap','text-max-width':184,'font-family':'Tahoma, Arial, sans-serif','font-size':13,'text-valign':'center','text-halign':'center','color':'#172c42','padding':7}},
 {selector:'node[kind = "stock"]',style:{'background-color':'#dbeafe','border-color':'#2563eb','width':188,'height':78}},
