@@ -20,6 +20,26 @@ const ReceiptQuantityAdapter=Object.freeze({
   }
 });
 const MatchingState=Object.freeze({PERFECT:'perfect',BALANCED:'best',ALTERNATIVE:'alternative'});
+// Strategy: choose the strongest IMED document by four-way quantity
+// equality first, then model/name/supplier/IRC evidence.
+const InboundMatchingStrategy=Object.freeze({
+ score({qty,max,receiptEqual,fourEqual,sameName,supplier,modelMatch,supplierMatch,ircEqual,approved}){
+  return (fourEqual?50000:0)+(qty===max&&receiptEqual?10000:0)+
+    (qty===max?2000:0)+(receiptEqual?1200:0)+(sameName?100:0)+
+    (supplier?40:0)+(modelMatch?35:0)+(supplierMatch?20:0)+
+    (ircEqual?50:0)+(approved?15:0);
+ }
+});
+// Factory + Composite Builder: all graph nodes/links use one immutable shape.
+const GraphElementFactory=Object.freeze({
+ node(id,label,kind,classes){
+  return {group:'nodes',data:{id,label,kind},classes};
+ },
+ edge(id,source,target,classes){
+  return {group:'edges',data:{id,source,target},classes};
+ }
+});
+
 // Specification: matching rules are distinct from rendering and XML validation.
 const StockQuantitySpecification=Object.freeze({
   admissible(distribution,remaining){
@@ -162,11 +182,12 @@ function selectInboundByStock(report){
       const fourEqual=qty===max&&perfectQtyByStock.get(String(stock._id))?.has(qty)===true;
       // First priority: stock = IMED = Sepidar receipt = sum of sales.
       // Smaller IMED distributions remain valid when source totals reconcile.
-      const score=(fourEqual?50000:0)+(qty===max&&receiptEqual?10000:0)+
-        (qty===max?2000:0)+(receiptEqual?1200:0)+(sameName?100:0)+(supplier?40:0)+
-        (link.model_match===true?35:0)+(link.supplier_match===true?20:0)+
-        (String(stock.irc||'')===String(doc.irc||link.irc||'')?50:0)+
-        (doc.approved===true?15:0);
+      const score=InboundMatchingStrategy.score({
+        qty,max,receiptEqual,fourEqual,sameName,supplier,
+        modelMatch:link.model_match===true,supplierMatch:link.supplier_match===true,
+        ircEqual:String(stock.irc||'')===String(doc.irc||link.irc||''),
+        approved:doc.approved===true
+      });
       if(!unique.has(id)||score>unique.get(id).score)
         unique.set(id,{...link,inbound_line_id:id,qty,score,receiptEqual,fourEqual});
     }
@@ -238,13 +259,13 @@ function buildMihanGraph(report, stock, collapsed) {
   const add=(id,label,kind,fields,parent,classes='candidate')=>{
     if(ids.has(id))return id;
     ids.add(id);details[id]={label,kind,fields};
-    elements.push({group:'nodes',data:{id,label,kind},classes:classes==='best'?'best':classes==='alternative'?'alternative':''});
-    if(parent)elements.push({group:'edges',data:{id:'edge:'+id,source:parent,target:id},classes});
+    elements.push(GraphElementFactory.node(id,label,kind,classes==='best'?'best':classes==='alternative'?'alternative':''));
+    if(parent)elements.push(GraphElementFactory.edge('edge:'+id,parent,id,classes));
     return id;
   };
   const edge=(source,target,classes)=>{
     const id='edge:alt:'+source+':'+target;
-    if(!ids.has(id)){ids.add(id);elements.push({group:'edges',data:{id,source,target},classes});}
+    if(!ids.has(id)){ids.add(id);elements.push(GraphElementFactory.edge(id,source,target,classes));}
   };
   const stockId=String(stock._id),remaining=Number(stock.remaining);
   const plan=selectInboundByStock(report),selected=plan.chosen.get(stockId)||[];
