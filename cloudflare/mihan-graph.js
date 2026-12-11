@@ -1346,11 +1346,16 @@ function renderOverview(){
   const solved=solvedHorizontalSubgraph(graphData);
   const heading=el('div');
   heading.style.cssText='height:42px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));align-items:center;text-align:center;direction:rtl;background:#eaf1fa;border-bottom:1px solid #cbd9e5;font:600 12px Tahoma,Arial,sans-serif;color:#21476b';
-  for(const name of ['انبار مجازی 🔵','سند توزیع آیمد','رسید ورود سپیدار','فاکتور فروش / نتیجه']){
-    const cell=el('span',name);
-    cell.style.cssText='padding:4px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis';
+  // Four explicit horizontal column controls work on phones as well as
+  // desktops. Each control pans horizontally to its source layer.
+  ['انبار 🔵','سند آیمد','رسید سپیدار','فروش / نتیجه'].forEach((name,depth)=>{
+    const cell=el('button',name);
+    cell.type='button';
+    cell.setAttribute('aria-label','نمایش ستون '+name);
+    cell.style.cssText='height:38px;padding:4px;border:0;border-left:1px solid #cbd9e5;background:transparent;color:#17436d;font:600 12px Tahoma,Arial,sans-serif;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+    cell.onclick=()=>cy?.focusColumn?.(depth);
     heading.append(cell);
-  }
+  });
   host.append(heading);
   const viewport=el('div');
   viewport.style.cssText='height:calc(100% - 42px);direction:ltr;position:relative;overflow:hidden;touch-action:none';
@@ -1523,6 +1528,13 @@ function renderOverview(){
     maxZoom(){return 5},
     width(){return w},
     height(){return h},
+    focusColumn(depth){
+      const x=[1580,1190,800,410][Math.max(0,Math.min(3,Number(depth)||0))];
+      view.scale=Math.max(.4,Math.min(.86,view.scale));
+      view.x=w*.50-x*view.scale;
+      // Preserve current vertical position when navigating horizontally.
+      redraw();return true;
+    },
     focusNode(id){
       const p=pos(id);if(!p)return false;
       view.scale=Math.max(.4,Math.min(.86,view.scale));
