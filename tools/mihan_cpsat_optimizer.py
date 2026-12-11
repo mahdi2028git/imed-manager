@@ -169,9 +169,11 @@ def optimize(snapshot: dict, strict_seven: bool = False,
         ("full_four_level", sum(exact.values())),
         ("valid_reduction", sum(covered.values())),
         ("balanced_paths", sum(balanced.values())),
-        ("evidence", sum(p["score"] * pick[i] for i, p in enumerate(paths))),
+        # Once coverage is equal, a single complete source route is preferable
+        # to several weaker branches. Evidence score breaks complexity ties.
         ("simple_sources", -(sum(doc_used.values()) +
                               sum(receipt_used.values()) + sum(pick))),
+        ("evidence", sum(p["score"] * pick[i] for i, p in enumerate(paths))),
     ]
     solver = None
     phases = []
