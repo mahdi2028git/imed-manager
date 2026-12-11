@@ -49,6 +49,21 @@ const ReceiptQuantityAdapter=Object.freeze({
   }
 });
 const MatchingState=Object.freeze({PERFECT:'perfect',BALANCED:'best',ALTERNATIVE:'alternative'});
+
+// Source-based receiver reference, separate from IMED's live eligibility
+// checks for the particular distributor, product, patient, or document.
+const ReceiverReferenceSpecification=Object.freeze({
+ evaluate(report,receiverCode){
+   const code=String(receiverCode??'').trim();
+   if(!code)return {state:'missing',label:'کد گیرنده ثبت نشده'};
+   const row=report.receiver_reference?.[code];
+   if(!row)return {state:'unverified',label:'کد در اطلاعات مرجع بارگذاری‌شده تأیید نشده'};
+   if(Number(row.eligible_reference)===1&&String(row.status||'').trim()==='فعال')
+     return {state:'verified',label:'کد گیرنده در مرجع فعال و واجد شرایط است',name:row.name};
+   return {state:'invalid',label:'کد گیرنده در مرجع غیرفعال یا فاقد شرایط است',name:row.name};
+ }
+});
+
 // Strategy: choose the strongest IMED document by four-way quantity
 // equality first, then model/name/supplier/IRC evidence.
 const InboundMatchingStrategy=Object.freeze({
@@ -854,6 +869,7 @@ function buildAllStockGraph(data,stocks){
          receipt.kind!=='receipt'||imed.kind!=='inbound')continue;
       const n=qty(field(sale.fields,'تعداد تخصیص'));
       if(n===null)continue;
+      const receiver=ReceiverReferenceSpecification.evaluate(data,field(sale.fields,'کد گیرنده'));
       const sourceDocument=approved.get(imed.globalId.slice('imed:'.length));
       const lag=saleDistributionLag(field(sale.fields,'تاریخ فروش'),
         sourceDocument?.distribution_date||sourceDocument?.issue_date);
@@ -868,7 +884,9 @@ function buildAllStockGraph(data,stocks){
         perfect:item.classes==='perfect'&&part.summary?.perfectRoutes>0,
         originalClass:item.classes,goodSource:hasValue(field(sale.fields,'ردیف سپیدار')),
         docs:part.summary?.selectedDocuments||0,dateLag:lag,
-        dateReview:SaleDateSpecification.state(lag)});
+        dateReview:SaleDateSpecification.state(lag),
+        receiverState:receiver.state,receiverLabel:receiver.label,
+        receiverName:receiver.name||null});
     }
     out.stockCount++;out.problems+=audit.count;
     for(const [category,n] of Object.entries(audit.categories))
@@ -885,6 +903,7 @@ function buildAllStockGraph(data,stocks){
   };
   claims.sort((a,b)=>Number(b.perfect)-Number(a.perfect)||
     Number(b.docs===1)-Number(a.docs===1)||
+    Number(b.receiverState==='verified')-Number(a.receiverState==='verified')||
     SaleDateSpecification.grade(a.dateLag)-SaleDateSpecification.grade(b.dateLag)||
     b.qty-a.qty||a.stock_id.localeCompare(b.stock_id)||
     a.sale.localeCompare(b.sale));
@@ -932,7 +951,29 @@ function buildAllStockGraph(data,stocks){
   for(const c of chosenClaims){
     const info=stateForStock.get(c.root);
     const cls=info?.full?'perfect':info?.balanced?'best':c.originalClass==='equal-parent'?'equal-parent':'best';
-    green(c.root,c.imed,cls);green(c.imed,c.receipt,cls);green(c.receipt,c.sale,cls);
+    green(c.root,c.imed,cls);green(c.imed,c.receipt,cls);
+    // Only a receiver code confirmed ACTIVE and eligible in the official
+    // reference can make this selected sales node green. Missing or unchecked
+    // codes do not inherit the green status from a balanced quantity path.
+    if(c.receiverState==='verified')green(c.receipt,c.sale,cls);
+    else {
+      const issue=c.receiverState==='missing'||c.receiverState==='invalid';
+      const cls=issue?'receiver-invalid':'receiver-review';
+      const edge=links.get(c.receipt+'\u0001'+c.sale);
+      if(edge)edge.classes=cls;
+      const node=nodes.get(c.sale);
+      if(node){
+        node.classes=cls;
+        if(issue)node.data.issueCount=Math.max(1,Number(node.data.issueCount||0));
+      }
+    }
+    const detail=out.details[c.sale];
+    if(detail){
+      detail.fields.push(['کنترل کد گیرنده',c.receiverLabel],
+        ['گیرنده مرجع',c.receiverName||'نامشخص'],
+        ['اختلاف تاریخ فروش از توزیع (روز)',c.dateLag===null?'نامشخص':c.dateLag],
+        ['وضعیت تاریخ فروش',c.dateReview]);
+    }
   }
   // Selected IMED nodes whose quantity matches their blue parent remain
   // locally green even when no full sale batch has been confirmed, provided
@@ -979,6 +1020,10 @@ function buildAllStockGraph(data,stocks){
   out.sharedNodes=[...out.details && Object.values(out.details)].filter(x=>x.stock_ids.length>1).length;
   out.alternativeEdges=[...links.values()].filter(x=>x.classes==='alternative').length;
   out.selectedSales=chosenClaims.length;
+  out.receiverVerified=chosenClaims.filter(x=>x.receiverState==='verified').length;
+  out.receiverMissing=chosenClaims.filter(x=>x.receiverState==='missing').length;
+  out.receiverUnverified=chosenClaims.filter(x=>x.receiverState==='unverified').length;
+  out.receiverInvalid=chosenClaims.filter(x=>x.receiverState==='invalid').length;
   out.proposedReduction=chosenClaims.reduce((n,x)=>n+x.qty,0);
   out.graphType='global-dag';out.levels=4;
   return out;
@@ -1029,7 +1074,7 @@ function renderOverview(){
   if(!ctx){E('graphStatus').textContent='نمایش گراف روی این دستگاه در دسترس نیست.';return}
   // One DAG, four fixed columns. Shared nodes have only ONE position, and
   // every source link (even an alternative) points to that same position.
-  const selectedClass=new Set(['perfect','best','equal-parent']);
+  const selectedClass=new Set(['perfect','best','equal-parent','receiver-review','receiver-invalid']);
   const allNodes=graphData.elements.filter(e=>e.group==='nodes');
   const allEdges=graphData.elements.filter(e=>e.group==='edges');
   const included=new Set(allNodes.filter(e=>!globalSelectedOnly||
@@ -1218,9 +1263,9 @@ function renderOverview(){
     height(){return h}
   };
   resize();
-  E('graphStatus').textContent='گراف یکتای چهارسطحی: '+fa(graphData.stockCount)+' انبار آبی · '+fa(graphData.uniqueNodes)+' گره یکتا · '+fa(graphData.sharedNodes)+' گره مشترک · '+fa(graphData.selectedSales)+' ردیف فروش منتخب · کاهش پیشنهادی '+fa(graphData.proposedReduction)+' عدد · '+fa(graphData.conflicts)+' تعارض ظرفیت · '+fa(graphData.problems)+' هشدار. سبز فقط مسیر پیشنهادی است؛ تأیید آیمد نیست.';
+  E('graphStatus').textContent='گراف یکتای چهارسطحی: '+fa(graphData.stockCount)+' انبار آبی · '+fa(graphData.uniqueNodes)+' گره یکتا · '+fa(graphData.sharedNodes)+' گره مشترک · '+fa(graphData.selectedSales)+' فروش منتخب · '+fa(graphData.receiverVerified)+' فروش با کد گیرنده فعال (سبز) · '+fa(graphData.receiverMissing)+' بدون کد گیرنده (قرمز) · '+fa(graphData.receiverUnverified)+' کد نیازمند تأیید (زرد) · کاهش پیشنهادی '+fa(graphData.proposedReduction)+' عدد · '+fa(graphData.conflicts)+' تعارض ظرفیت · '+fa(graphData.problems)+' هشدار. این رنگ‌ها تأیید نهایی آیمد نیستند.';
   const categories=Object.entries(graphData.categories).sort((a,b)=>b[1]-a[1]);
-  E('graphDetails').replaceChildren(el('h4','گراف سراسری یکتا'),el('p','هر سند واقعی آیمد، رسید سپیدار و ردیف فروش فقط یک گره دارد؛ چند انبار می‌توانند به همان گره ارتباط داشته باشند. ستون‌های ثابت از راست به چپ: انبار آبی ← سند آیمد ← رسید با مقدار اصلی ← فاکتور فروش. سبز پررنگ: پوشش چهاربرابر؛ سبز روشن: تطبیق معتبر یا برابری فرزند با پدر؛ خاکستری: ارتباط‌های نامزد؛ قرمز: هشدار. مقدار مصرف‌شده و مانده قابل تخصیص در هر گره نمایش داده شده و مسیرهای تکراری به‌عنوان فروش مجدد شمرده نمی‌شوند. CP-SAT هنوز برای تأیید بهینه بودن کل انتخاب‌ها به گراف زنده متصل نیست.'));
+  E('graphDetails').replaceChildren(el('h4','گراف سراسری یکتا'),el('p','یک گره برای هر سند واقعی آیمد، رسید سپیدار و ردیف فروش. ستون‌ها از راست به چپ: انبار آبی ← آیمد ← رسید با مقدار اصلی ← فروش. فروش منتخب با کد گیرنده مرجع فعال سبز می‌شود؛ بدون کد یا کد نامعتبر قرمز و کد تأییدنشده زرد است. این کنترل اولیه گیرنده، سایر شروط سامانه آیمد را تأیید نمی‌کند. تاریخ فروش از دو روز قبل توزیع قابل قبول است؛ تاریخ قدیمی‌تر انتخاب نمی‌شود. مصرف و مانده قابل تخصیص هر سند جداگانه نمایش داده می‌شود. CP-SAT هنوز به گراف زنده وصل نشده است.'));
   if(categories.length)E('graphDetails').append(el('p','دلایل هشدار: '+categories.slice(0,10).map(([key,n])=>key+' '+fa(n)).join('، ')));
   E('graphBranch').disabled=true;
 }
