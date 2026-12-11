@@ -277,6 +277,24 @@ function buildMihanGraph(report, stock, collapsed) {
     const id='edge:alt:'+source+':'+target;
     if(!ids.has(id)){ids.add(id);elements.push(GraphElementFactory.edge(id,source,target,classes));}
   };
+  // Direct equality is local evidence, not official IMED approval. Only an
+  // allocated child may turn light green; other candidate branches stay gray.
+  // A completed four-level reconciliation later upgrades the same node to
+  // strong green ("perfect").
+  const markEqualParent=(childId,parentId,childQuantity,parentQuantity,selectedPath)=>{
+    if(!selectedPath||childQuantity===null||parentQuantity===null||
+       !Number.isFinite(childQuantity)||!Number.isFinite(parentQuantity)||
+       childQuantity<=0||childQuantity!==parentQuantity)return false;
+    const child=elements.find(x=>x.group==='nodes'&&x.data.id===childId);
+    const link=elements.find(x=>x.group==='edges'&&
+      x.data.source===parentId&&x.data.target===childId);
+    if(!child||!link)return false;
+    if(child.classes!=='perfect'&&child.classes!=='best')child.classes='equal-parent';
+    if(link.classes!=='perfect'&&link.classes!=='best')link.classes='equal-parent';
+    if(details[childId])details[childId].fields.push(
+      ['تطبیق مقدار با پدر','برابر: '+fmt(childQuantity)+' عدد؛ فقط تطبیق محلی']);
+    return true;
+  };
   const stockId=String(stock._id),remaining=Number(stock.remaining);
   const plan=selectInboundByStock(report),selected=plan.chosen.get(stockId)||[];
   const selectedIds=new Set(selected.map(x=>String(x.inbound_line_id)));
@@ -323,6 +341,7 @@ function buildMihanGraph(report, stock, collapsed) {
        ['فی ریالی',full.unit_price_rial],['IRC',full.irc],['وضعیت سند',full.status||doc.status],
        ['موقعیت',state],['توزیع آیمد ≤ مانده انبار',valid?'بله':'خیر']],
       'stock','alternative');
+    markEqualParent(id,'stock',number,remaining,selectedDocument&&valid);
   }
   // Receipt candidates are real source IDs; sales are real allocated lines only.
   const receipts=new Map(),salesByReceipt=new Map(),unlinked=[];
@@ -467,6 +486,8 @@ function buildMihanGraph(report, stock, collapsed) {
          ['وضعیت',matched?(winner.subset.complete?'جمع فاکتورها به تعداد هدف رسید':'فروش‌های انتخاب‌شده هنوز تعداد هدف را کامل نمی‌کنند'):
            'مسیر جایگزین/ناقص؛ نیازمند بررسی تعداد و اسناد']],
         parent,'alternative');
+      markEqualParent(receiptId,parent,receiptCount,
+        qty(docs[idx]?.qty??docs[idx]?.full?.qty),matched);
       if(!closed.has(receiptId)){
         if(!sales.length)
           add('sale:empty:'+key,'فاکتور فروش پیدا نشد','review',
@@ -482,6 +503,8 @@ function buildMihanGraph(report, stock, collapsed) {
              ['جایگاه در پوشش تعداد',isChosen?'در جمع فاکتورهای منتخب':'فاکتور جایگزین؛ فعلاً تخصیص داده نشده'],
              ['وضعیت',isChosen?'منتخب پیشنهادی؛ کنترل برابری کل در پایان':'جایگزین/تکراری/خارج از سقف']],
             receiptId,'alternative');
+          markEqualParent('sale:'+key+':'+j,receiptId,qty(sale.qty),
+            receiptCount,isChosen);
         }
       }
     }
@@ -792,7 +815,7 @@ function renderOverview(){
         const p=pos(e.data.source),q=pos(e.data.target);
         if(!p||!q)continue;
         if(Math.max(p.x,q.x)<left||Math.min(p.x,q.x)>right||Math.max(p.y,q.y)<top||Math.min(p.y,q.y)>bottom)continue;
-        const warn=e.classes==='problem',best=e.classes==='best',alternate=e.classes==='alternative'||e.classes==='alternative-link';
+        const warn=e.classes==='problem',best=e.classes==='best'||e.classes==='equal-parent',alternate=e.classes==='alternative'||e.classes==='alternative-link';
         ctx.strokeStyle=warn?'#ce2929':e.classes==='perfect'?'#066e37':best?'#16803e':alternate?'#aeb6c3':'#a5b6c8';
         ctx.lineWidth=e.classes==='perfect'?Math.max(4,2.8/sc):best?Math.max(2.5,1.9/sc):Math.max(1.1,1/sc);
         ctx.setLineDash(warn?[9,7]:alternate?[7,7]:e.classes==='candidate'?[5,6]:[]);
@@ -805,7 +828,8 @@ function renderOverview(){
     for(const e of nodes){
       const d=e.data,p=pos(d.id);
       if(!visible(p,left,top,right,bottom))continue;
-      const issue=d.kind==='issue',warn=issue||Number(d.issueCount||0)>0,best=e.classes==='best'||e.classes==='perfect',
+      const issue=d.kind==='issue',warn=issue||Number(d.issueCount||0)>0,
+        best=e.classes==='best'||e.classes==='perfect'||e.classes==='equal-parent',
         perfect=e.classes==='perfect',alternate=e.classes==='alternative';
       const width=issue?155:d.kind==='receipt'?200:185,height=issue?54:d.kind==='receipt'?94:74;
       ctx.fillStyle=issue?'#b91c1c':perfect?'#bbf7d0':best?'#dcfce7':warn?'#fee2e2':alternate?'#f0f2f6':(colors[d.kind]||'#e1edff');
@@ -984,6 +1008,8 @@ cy=window.cytoscape({container:E('graphCanvas'),elements:graphData.elements,layo
 {selector:'node[kind = "inbound"]',style:{'background-color':'#ccfbf1','border-color':'#0f766e'}},
 {selector:'node[kind = "receipt"]',style:{'background-color':'#fef3c7','border-color':'#d97706','height':99,'width':196,'text-max-width':188}},
 {selector:'node[kind = "sale"]',style:{'background-color':'#e0f2fe','border-color':'#0284c7'}},
+{selector:'node.equal-parent',style:{'background-color':'#dcfce7','border-color':'#16a34a','border-width':3,'color':'#14532d'}},
+{selector:'edge.equal-parent',style:{'line-style':'solid','line-color':'#16a34a','target-arrow-color':'#16a34a','width':3}},
 {selector:'node:selected',style:{'border-width':4,'border-color':'#0f172a'}},
 {selector:'node[issueCount > 0]',style:{'background-color':'#ffe0e0','border-color':'#c62828','border-width':3,'color':'#8b1d1d'}},
 {selector:'node[kind = "issue"]',style:{'background-color':'#c62828','border-color':'#8e1818','color':'#fff','width':155,'height':55,'font-size':11}},
