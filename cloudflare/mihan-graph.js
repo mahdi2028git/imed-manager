@@ -832,11 +832,11 @@ function renderOverview(){
         best=e.classes==='best'||e.classes==='perfect'||e.classes==='equal-parent',
         perfect=e.classes==='perfect',alternate=e.classes==='alternative';
       const width=issue?155:d.kind==='receipt'?200:185,height=issue?54:d.kind==='receipt'?94:74;
-      ctx.fillStyle=issue?'#b91c1c':perfect?'#bbf7d0':best?'#dcfce7':warn?'#fee2e2':alternate?'#f0f2f6':(colors[d.kind]||'#e1edff');
+      ctx.fillStyle=issue?'#b91c1c':warn&&e.classes==='equal-parent'?'#fee2e2':perfect?'#bbf7d0':best?'#dcfce7':warn?'#fee2e2':alternate?'#f0f2f6':(colors[d.kind]||'#e1edff');
       ctx.fillRect(p.x-width/2,p.y-height/2,width,height);
       if(showBorders){
         ctx.lineWidth=Math.max(1.6,1.3/sc);
-        ctx.strokeStyle=perfect?'#066e37':best?'#16803e':warn?'#b91c1c':alternate?'#9da8b7':(borders[d.kind]||'#7791ac');
+        ctx.strokeStyle=warn&&e.classes==='equal-parent'?'#b91c1c':perfect?'#066e37':best?'#16803e':warn?'#b91c1c':alternate?'#9da8b7':(borders[d.kind]||'#7791ac');
         ctx.strokeRect(p.x-width/2,p.y-height/2,width,height);
       }
       if(showLabels){
