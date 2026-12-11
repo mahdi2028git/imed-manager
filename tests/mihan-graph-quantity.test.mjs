@@ -78,3 +78,52 @@ test('a shared IMED document line is never double assigned to separate stock roo
  assert.equal([...plan.chosen.values()].flat().length,1);
  assert.equal(plan.reserved.get('doc1'),60);
 });
+
+function multiReceiptFixture(stockQty,imedQty,groups) {
+ const r=fixture(stockQty,imedQty,groups[0]?.[0]||0,groups[0]?.[1]?.[0]||0);
+ r.allocation=groups.flatMap(([receiptQty,quantities],i)=>quantities.map((quantity,j)=>({
+  ...r.allocation[0],receipt_id:'receipt_'+i,purchase_no:'purchase_'+i,
+  receipt_qty:receiptQty,qty:quantity,sale_line_id:'real_sale_'+i+'_'+j,
+  invoice_no:'1405_'+(100+i*10+j),invoice_date:'1405/09/'+String(i+1).padStart(2,'0')
+ })));
+ return r;
+}
+test('one IMED document maps to TWO Sepidar receipts and FOUR sale invoices',()=>{
+ const r=multiReceiptFixture(100,100,[[60,[20,40]],[40,[15,25]]]);
+ const g=graph(r);
+ assert.equal(g.summary.perfectRoutes,4);
+ assert.equal(g.summary.bestRoutes,4);
+ assert.equal(Object.fromEntries(g.details['inbound:0'].fields)['تعداد رسیدهای سپیدار منتخب'],2);
+ assert.equal(Object.fromEntries(g.details.stock.fields)['مانده بعد از جمع فاکتورهای منتخب'],0);
+ assert.equal(g.elements.filter(e=>e.group==='nodes'&&e.data.kind==='sale'&&e.classes==='perfect').length,4);
+ assert.ok(g.elements.find(e=>e.group==='nodes'&&e.data.id==='receipt:receipt_0').data.label.includes('تعداد دریافتی: 60'));
+ assert.ok(g.elements.find(e=>e.group==='nodes'&&e.data.id==='receipt:receipt_1').data.label.includes('تعداد دریافتی: 40'));
+});
+test('two Sepidar receipts and four sales may reconcile below remaining stock',()=>{
+ const r=multiReceiptFixture(100,60,[[35,[20,15]],[25,[10,15]]]);
+ const g=graph(r);
+ assert.equal(g.summary.bestRoutes,4);
+ assert.equal(g.summary.perfectRoutes,0);
+ assert.equal(Object.fromEntries(g.details.stock.fields)['مانده بعد از جمع فاکتورهای منتخب'],40);
+});
+test('uncovered sales in second receipt leave IMED path grey',()=>{
+ const r=multiReceiptFixture(100,100,[[60,[20,40]],[40,[15,15]]]);
+ const g=graph(r);
+ assert.equal(g.summary.bestRoutes,0);
+ assert.equal(Object.fromEntries(g.details.stock.fields)['مانده بعد از جمع فاکتورهای منتخب'],10);
+ assert.ok(g.elements.filter(e=>e.group==='nodes'&&e.data.kind==='sale').every(e=>e.classes!=='best'&&e.classes!=='perfect'));
+});
+test('receipts totaling 120 cannot both be consumed by IMED document of 100',()=>{
+ const r=multiReceiptFixture(100,100,[[80,[20,60]],[40,[20,20]]]);
+ const g=graph(r);
+ assert.equal(g.summary.bestRoutes,0);
+ assert.equal(Object.fromEntries(g.details['inbound:0'].fields)['جمع تعداد رسیدهای سپیدار این سند'],80);
+ assert.equal(Object.fromEntries(g.details.stock.fields)['مانده بعد از جمع فاکتورهای منتخب'],20);
+});
+test('same Sepidar sale source row across receipts cannot count twice',()=>{
+ const r=multiReceiptFixture(100,100,[[60,[20,40]],[40,[15,25]]]);
+ r.allocation[3].sale_line_id=r.allocation[0].sale_line_id;
+ const g=graph(r);
+ assert.equal(g.summary.perfectRoutes,0);
+ assert.equal(Object.fromEntries(g.details.stock.fields)['مانده بعد از جمع فاکتورهای منتخب'],25);
+});
