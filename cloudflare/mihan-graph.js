@@ -685,7 +685,7 @@ function buildMihanGraph(report, stock, collapsed) {
     const receiptId='receipt:'+key;
     if(!closed.has(parent)){
       structural.add(idx);
-      add(receiptId,'رسید سپیدار '+fmt(receipt.purchase_no||receipt.original_document_no||receipt.doc?.[2]||key)+
+      add(receiptId,'رسید سپیدار '+fmt(receipt.purchase_no||receipt.original_document_no||receipt.doc?.[2]||key)+'\n'+invoiceDateLabel(receipt.purchase_date||receipt.doc?.[1])+
         '\nمقدار اصلی (دریافتی): '+fmt(receiptCount)+
         '\nجمع فروش: '+fmt(count)+
         '\nمانده رسید: '+(receiptCount===null?'نامشخص':fmt(receiptCount-count)),'receipt',
@@ -883,7 +883,7 @@ function layout(){
   function visit(id,depth){
     const kids=children.get(id)||[];
     const ys=kids.map(child=>visit(child,depth+1));
-    const y=ys.length?(Math.min(...ys)+Math.max(...ys))/2:110+(leaf++)*120;
+    const y=ys.length?(Math.min(...ys)+Math.max(...ys))/2:110+(leaf++)*140;
     // Root stays on the far right; every arrow travels right -> left toward its child.
     // Exactly four business levels: stock(0), IMED(1), receipt(2), sale(3).
     positions.set(id,{x:1100-300*Math.min(depth,3),y});
@@ -1291,7 +1291,7 @@ function buildAllStockGraph(data,stocks){
       node.data.label='سند آیمد '+String(reference)+'\nتوزیع '+fa(original)+
         '\nتخصیص '+fa(spent)+'\nمانده '+fa(node.data.residualQty);
     }else if(node.data.kind==='receipt'){
-      node.data.label='رسید سپیدار '+String(reference)+'\nمقدار اصلی '+fa(original)+
+      node.data.label='رسید سپیدار '+String(reference)+'\n'+invoiceDateLabel(field(meta.fields,'تاریخ رسید سپیدار'))+'\nمقدار اصلی '+fa(original)+
         '\nتخصیص '+fa(spent)+'\nمانده '+fa(node.data.residualQty);
     }else if(node.data.kind==='sale'){
       node.data.label='فروش '+String(reference)+'\n'+invoiceDateLabel(field(meta.fields,'تاریخ فروش'))+'\nتعداد '+fa(original)+
@@ -1545,63 +1545,6 @@ function layoutSolvedHorizontalDAG(nodes,edges){
 }
 
 
-let graphClassicOnly=false,g6LibraryPromise=null;
-function loadGraphLibrary(){
- if(window.G6?.Graph)return Promise.resolve(window.G6.Graph);
- if(g6LibraryPromise)return g6LibraryPromise;
- g6LibraryPromise=new Promise((resolve,reject)=>{
-  const s=document.createElement('script');s.src='/api/mihan-graph-library?v=5.0.49';
-  s.integrity='sha256-n8vC2T5Ht23Zoy1m3ym6p/AAJLAWdPIclqo4SzPKop0=';
-  s.crossOrigin='anonymous';s.async=true;
-  const timer=setTimeout(()=>{s.remove();reject(Error('زمان دریافت نمای جدید پایان یافت'));},15000);
-  s.onload=()=>{clearTimeout(timer);window.G6?.Graph?resolve(window.G6.Graph):reject(Error('نمای جدید در دسترس نیست'));};
-  s.onerror=()=>{clearTimeout(timer);s.remove();reject(Error('دریافت نمای جدید ناموفق بود'));};document.head.append(s);
- }).catch(e=>{g6LibraryPromise=null;throw e;});
- return g6LibraryPromise;
-}
-function graphG6Data(nodes,edges,positions){
- const fills={stock:'#bfdbfe',stockzero:'#bfdbfe',inbound:'#d7f3ee',receipt:'#fff0c9',sale:'#ece5ff',review:'#ffe7d1',issue:'#fee2e2'};
- const borders={stock:'#2563eb',stockzero:'#2563eb',inbound:'#0f766e',receipt:'#b7791f',sale:'#7661bd',review:'#cc8527',issue:'#b91c1c'};
- return {nodes:nodes.map(e=>{
-  const d=e.data,p=positions.get(d.id),root=d.kind==='stock'||d.kind==='stockzero',bad=Number(d.issueCount||0)>0||e.classes==='receiver-invalid'||d.kind==='issue',pending=e.classes==='receiver-review'||e.classes==='needs-review',good=['best','perfect','equal-parent'].includes(e.classes),alt=e.classes==='alternative';
-  return {id:d.id,style:{x:p.x,y:p.y,size:[252,d.kind==='sale'?106:100],radius:9,fill:root?'#bfdbfe':bad?'#fee2e2':pending?'#fef3c7':good?'#dcfce7':alt?'#f1f5f9':fills[d.kind]||'#e1edff',stroke:bad?'#b91c1c':root?'#2563eb':pending?'#d97706':good?'#15803d':borders[d.kind]||'#7791ac',lineWidth:bad||good||root?2.8:1.6,labelText:String(d.label||'').split('\n').slice(0,d.kind==='sale'?5:4).map(s=>s.length>43?s.slice(0,42)+'…':s).join('\n'),labelFill:bad&&!root?'#7f1d1d':'#18344e'}};
- }),edges:edges.filter(e=>positions.has(e.data.source)&&positions.has(e.data.target)).map(e=>{
-  const a=positions.get(e.data.source),b=positions.get(e.data.target),mid=(a.x+b.x)/2,bad=['problem','receiver-invalid'].includes(e.classes),pending=['receiver-review','needs-review'].includes(e.classes),good=['best','perfect','equal-parent'].includes(e.classes),alt=['alternative','alternative-link','candidate'].includes(e.classes);
-  return {id:e.data.id,source:e.data.source,target:e.data.target,style:{stroke:bad?'#c62828':pending?'#d97706':good?'#15803d':'#a5b6c8',lineWidth:good?3:1.6,lineDash:bad||pending||alt?[6,5]:[],endArrow:true,controlPoints:[[mid,a.y],[mid,b.y]]}};
- })};
-}
-async function installG6Overview(viewport,nodes,edges,positions,legacy){
- if(graphClassicOnly)return;
- let graph=null,mount=null;
- try{
-  const Graph=await loadGraphLibrary();
-  if(cy!==legacy||!viewport.isConnected||graphClassicOnly)return;
-  mount=el('div');mount.style.cssText='position:absolute;inset:0;visibility:hidden;background:#f7faff;direction:ltr;touch-action:none';
-  viewport.append(mount);const dimensions=()=>({width:Math.max(1,viewport.clientWidth),height:Math.max(1,viewport.clientHeight)});
-  const size=dimensions();
-  graph=new Graph({container:mount,...size,animation:false,zoomRange:[.15,4],data:graphG6Data(nodes,edges,positions),node:{type:'rect',style:{labelPlacement:'center',labelFontFamily:'Tahoma,Arial,sans-serif',labelFontSize:13,labelLineHeight:17,labelWordWrap:false}},edge:{type:'polyline'},behaviors:['drag-canvas','zoom-canvas','click-select'],plugins:[{type:'minimap',key:'minimap',size:[145,100],position:'right-bottom'}]});
-  await graph.render();
-  if(cy!==legacy||!viewport.isConnected||graphClassicOnly){graph.destroy();mount.remove();return;}
-  const first=nodes.find(x=>x.data.kind==='stock')?.data.id||nodes[0]?.data.id;
-  const moveTo=async(id,x,y)=>{const p=positions.get(id);if(!p)return;const q=graph.getViewportByCanvas([p.x,p.y]);await graph.translateBy([x-q[0],y-q[1]],false);};
-  const fit=async()=>{const {width}=dimensions();const scale=Math.max(.4,Math.min(.86,(width-24)/1860));await graph.zoomTo(scale,false);if(first)await moveTo(first,Math.max(width*.55,width-150*scale),100);};
-  await fit();
-  if(cy!==legacy||!viewport.isConnected||graphClassicOnly){graph.destroy();mount.remove();return;}
-  const safe=p=>Promise.resolve(p).catch(()=>{});
-  graph.on('node:click',event=>{const id=event.target?.id;if(!positions.has(id)||cy!==adapter)return;if(id.startsWith('stock:')){selected=id.slice(6);if(E('graphStock'))E('graphStock').value=selected;}showDetails(id);});
-  const adapter={
-   destroy(){try{graph.destroy()}finally{mount.remove();}},
-   resize(){const s=dimensions();graph.setSize(s.width,s.height);},fit(){safe(fit())},
-   zoom(arg){if(arg===undefined)return graph.getZoom();const level=typeof arg==='number'?arg:arg?.level;if(level) safe(graph.zoomTo(level,false));return graph.getZoom();},
-   minZoom(){return .15},maxZoom(){return 4},width(){return dimensions().width},height(){return dimensions().height},
-   focusNode(id){if(!positions.has(id))return false;safe(graph.focusElement(id,false));return true;},
-   focusColumn(depth){const x=[1580,1190,800,410][Math.max(0,Math.min(3,Number(depth)||0))],p=graph.getViewportByCanvas([x,0]);safe(graph.translateBy([dimensions().width/2-p[0],0],false));return true;}
-  };
-  legacy.destroy();cy=adapter;mount.style.visibility='visible';
-  E('graphStatus').textContent+=' · نمای جدید فعال است.';
- }catch(error){try{graph?.destroy()}catch{}mount?.remove();if(cy===legacy&&viewport.isConnected)E('graphStatus').textContent+=' · نمای کلاسیک فعال ماند؛ نمایش جدید در دسترس نیست.';}
-}
-
 function renderOverview(){
   // Global graph is independent of page-level filters. Only its explicit
   // inventory search may narrow the overview; default includes every stock.
@@ -1622,8 +1565,6 @@ function renderOverview(){
     reset.type='button';reset.onclick=()=>{inventorySearch.value='';renderOverview()};
     controls.append(inventorySearch,reset);
   }
-  if(controls&&!E('graphRenderSwitch')){const b=el('button','نمای کلاسیک');b.id='graphRenderSwitch';b.type='button';b.onclick=()=>{graphClassicOnly=!graphClassicOnly;b.textContent=graphClassicOnly?'نمای جدید':'نمای کلاسیک';renderOverview();};controls.append(b);}
-  if(E('graphRenderSwitch'))E('graphRenderSwitch').hidden=false;
   if(E('graphInventorySearch'))E('graphInventorySearch').hidden=false;
   if(E('graphInventoryReset'))E('graphInventoryReset').hidden=false;
   if(E('graphFit'))E('graphFit').textContent='شروع نمای افقی';
@@ -1739,7 +1680,7 @@ function renderOverview(){
         ctx.strokeRect(p.x-width/2,p.y-height/2,width,height);
       }
       if(showLabels){
-        const rows=String(d.label||'').split('\n').slice(0,d.kind==='sale'?5:4);
+        const rows=String(d.label||'').split('\n').slice(0,(d.kind==='sale'||d.kind==='receipt')?5:4);
         ctx.fillStyle=issue?'white':warn&&!best?'#7f1d1d':'#18344e';
         ctx.font='13px Tahoma,Arial,sans-serif';
         ctx.textAlign='center';ctx.textBaseline='middle';
@@ -1838,7 +1779,6 @@ function renderOverview(){
   E('graphDetails').replaceChildren(el('h4','همه انبارها، هر انبار یک نتیجه'),el('p','نمای افقی از راست به چپ: انبار مجازی آبی ← سند واقعی آیمد ← رسید با مقدار اصلی ← فروش منتخب. همه فروش‌های واقعی پیدا‌شده، حتی فروش‌های دارای مشکل کد گیرنده، نمایش داده می‌شوند. مسیر قرمز یا زرد صرفاً نامزد بررسی است و از موجودی کسر نمی‌شود. آن گره فاکتور فروش نیست. با پیمایش عمودی انبارهای دیگر و با کشیدن افقی، ستون‌های دیگر را ببینید.'));
   if(categories.length)E('graphDetails').append(el('p','دلایل هشدار: '+categories.slice(0,10).map(([key,n])=>key+' '+fa(n)).join('، ')));
   E('graphBranch').disabled=true;
-  installG6Overview(viewport,nodes,edges,positions,cy);
 }
 
 function matchWordSimilarity(a,b){
@@ -1933,7 +1873,7 @@ function quickAuditStock(data,stock){
 }
 
 function showDetails(id){const d=graphData?.details[id];selectedNode=id||'';const p=E('graphDetails');p.replaceChildren();if(!d){p.append(el('p','برای مشاهده جزئیات روی یک گره بزنید.'));return}p.append(el('h4',d.label.replaceAll('\n',' · ')));const dl=el('dl');for(const [k,v] of d.fields){dl.append(el('dt',k),el('dd',fa(v)))}p.append(dl);graphDateEditor(p,d);const hasChild=id==='stock'||id.startsWith('inbound:')||id.startsWith('receipt:')||id.startsWith('overview:supplier:')||id==='overview:root';E('graphBranch').disabled=!hasChild;E('graphBranch').textContent=closed.has(id)?'باز کردن شاخه':'بستن شاخه'}
-function render(){if(overview){renderOverview();return;}if(E('graphRenderSwitch'))E('graphRenderSwitch').hidden=true;
+function render(){if(overview){renderOverview();return;}
 if(E('graphInventorySearch'))E('graphInventorySearch').hidden=true;
 if(E('graphInventoryReset'))E('graphInventoryReset').hidden=true;
 if(E('graphFit'))E('graphFit').textContent='نمای کامل';
@@ -1948,7 +1888,7 @@ cy=window.cytoscape({container:E('graphCanvas'),elements:graphData.elements,layo
 {selector:'node[kind = "stockzero"]',style:{'background-color':'#bfdbfe','border-color':'#2563eb','width':188,'height':78}},
 {selector:'node[kind = "review"]',style:{'background-color':'#fef3c7','border-color':'#b45309','width':188,'height':78}},
 {selector:'node[kind = "inbound"]',style:{'background-color':'#ccfbf1','border-color':'#0f766e'}},
-{selector:'node[kind = "receipt"]',style:{'background-color':'#fef3c7','border-color':'#d97706','height':99,'width':196,'text-max-width':188}},
+{selector:'node[kind = "receipt"]',style:{'background-color':'#fef3c7','border-color':'#d97706','height':112,'width':196,'text-max-width':188}},
 {selector:'node[kind = "sale"]',style:{'background-color':'#e0f2fe','border-color':'#0284c7','height':100}},
 {selector:'node.equal-parent',style:{'background-color':'#dcfce7','border-color':'#16a34a','border-width':3,'color':'#14532d'}},
 {selector:'edge.equal-parent',style:{'line-style':'solid','line-color':'#16a34a','target-arrow-color':'#16a34a','width':3}},
