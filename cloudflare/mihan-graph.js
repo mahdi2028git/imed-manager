@@ -3,6 +3,62 @@
 // Allocate IMED distribution documents across ALL positive stock codes, not just
 // the currently viewed one. One IMED source line cannot be reused in two roots.
 const inboundPlanCache=new WeakMap();
+// Select as many REAL Sepidar sale lines as can fit an IMED/receipt target.
+// An exact subset (including several different invoices) wins. Never invent
+// quantities, split a source line without evidence, or reuse its source row.
+function chooseSaleInvoices(rows,target){
+  const max=Number(target);
+  if(!Number.isSafeInteger(max)||max<=0)return {chosen:[],total:0,remaining:max,unselected:rows||[],duplicateCount:0,complete:false};
+  const seen=new Set(),items=[],invalid=[];
+  let duplicateCount=0;
+  for(const row of rows||[]){
+    const amount=Number(row.qty);
+    if(!Number.isSafeInteger(amount)||amount<=0){invalid.push(row);continue;}
+    const sourceId=row.sale_line_id??row.source_line_id??row._id;
+    if(sourceId!==undefined&&sourceId!==null&&String(sourceId).trim()){
+      const key=String(sourceId).trim();
+      if(seen.has(key)){duplicateCount++;invalid.push(row);continue;}
+      seen.add(key);
+    }
+    items.push({...row,qty:amount});
+  }
+  items.sort((a,b)=>String(a.invoice_date||'').localeCompare(String(b.invoice_date||''))||
+    String(a.invoice_no||'').localeCompare(String(b.invoice_no||'')));
+  const entire=items.reduce((n,x)=>n+x.qty,0);
+  if(entire<=max)return {chosen:items,total:entire,remaining:max-entire,unselected:invalid,
+    duplicateCount,complete:entire===max,limited:false};
+  const single=items.find(x=>x.qty===max);
+  if(single)return {chosen:[single],total:max,remaining:0,
+    unselected:items.filter(x=>x!==single).concat(invalid),duplicateCount,complete:true,limited:false};
+  // Bounded dynamic subset-sum search. Best achievable integer sum not above cap.
+  // All candidates are inspected, even when the frontier is compacted.
+  const frontier=new Map([[0,[]]]);let limited=false;
+  for(let i=0;i<items.length;i++){
+    const amount=items[i].qty;
+    if(amount>max)continue;
+    for(const [sum,picked] of [...frontier.entries()]){
+      const next=sum+amount;
+      if(next>max||frontier.has(next))continue;
+      frontier.set(next,[...picked,i]);
+    }
+    if(frontier.has(max))break;
+    if(frontier.size>6000){
+      limited=true;
+      const top=[...frontier].sort((a,b)=>b[0]-a[0]);
+      frontier.clear();
+      // Keep the best totals as well as some low totals for later combinations.
+      for(const [sum,ids] of top.slice(0,4500))frontier.set(sum,ids);
+      for(const [sum,ids] of top.slice(-1500))frontier.set(sum,ids);
+    }
+  }
+  const best=Math.max(...frontier.keys());
+  const indexes=new Set(frontier.get(best)||[]);
+  const chosen=items.filter((_,i)=>indexes.has(i));
+  return {chosen,total:best,remaining:max-best,
+    unselected:items.filter((_,i)=>!indexes.has(i)).concat(invalid),
+    duplicateCount,complete:best===max,limited};
+}
+
 function selectInboundByStock(report){
   if(inboundPlanCache.has(report))return inboundPlanCache.get(report);
   const source=new Map((report.inbound_documents||[]).map(x=>[String(x._id),x]));
@@ -18,11 +74,11 @@ function selectInboundByStock(report){
     if(!Number.isFinite(sale)||sale<=0)continue;
     if(!saleGroups.has(key))saleGroups.set(key,new Map());
     const group=saleGroups.get(key),prev=group.get(receiptKey);
-    group.set(receiptKey,{receipt:n,quantity:(prev?.quantity||0)+sale});
+    group.set(receiptKey,{receipt:n,sales:[...(prev?.sales||[]),row]});
   }
   for(const [key,groups] of saleGroups){
     perfectQtyByStock.set(key,new Set([...groups.values()]
-      .filter(g=>g.receipt===g.quantity).map(g=>g.receipt)));
+      .filter(g=>chooseSaleInvoices(g.sales,g.receipt).complete).map(g=>g.receipt)));
   }
   function options(stock){
     const max=Number(stock.remaining),unique=new Map();
