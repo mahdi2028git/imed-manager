@@ -1,0 +1,29 @@
+name: Safe IMED matching refactor checks (no deployment)
+on:
+  pull_request:
+    paths:
+      - 'cloudflare/mihan-graph.js'
+      - 'cloudflare/migrations/**'
+      - 'tests/**'
+      - '.github/workflows/refactor-validation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  graph:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate graph JavaScript syntax
+        run: node --check cloudflare/mihan-graph.js
+      - name: Run existing quantity and multi-receipt regression suite
+        run: node --test tests/mihan-graph-quantity.test.mjs
+      - name: Check non-destructive SQL migration only (do not apply)
+        run: |
+          if grep -Eiv '^[[:space:]]*(--|$|CREATE INDEX IF NOT EXISTS|ON |WHERE )' cloudflare/migrations/20261211_safe_read_indexes.sql | grep -Eiq '\b(DROP|DELETE|UPDATE|ALTER|TRUNCATE|REPLACE)\b'; then
+            echo "Destructive migration blocked"; exit 1
+          fi
+          echo "Index migration is only reviewed, not executed."
