@@ -773,7 +773,7 @@ function renderOverview(){
   const graphWidth=columns*laneWidth,graphHeight=Math.max(...heights);
   const view={scale:1,x:0,y:0},ptrs=new Map();
   let w=1,h=1,dpr=1,frame=0,disposed=false,moved=false;
-  const colors={stock:'#dbeafe',stockzero:'#dbeafe',inbound:'#d7f3ee',receipt:'#fff0c9',sale:'#ece5ff',review:'#ffe7d1',issue:'#b91c1c'};
+  const colors={stock:'#bfdbfe',stockzero:'#bfdbfe',inbound:'#d7f3ee',receipt:'#fff0c9',sale:'#ece5ff',review:'#ffe7d1',issue:'#b91c1c'};
   const borders={stock:'#2563eb',stockzero:'#2563eb',inbound:'#0f766e',receipt:'#c88a1b',sale:'#7661bd',review:'#cc8527',issue:'#7f1d1d'};
   const redraw=()=>{if(disposed||frame)return;frame=requestAnimationFrame(()=>{frame=0;paint()})};
   const fit=()=>{
@@ -831,12 +831,15 @@ function renderOverview(){
       const issue=d.kind==='issue',warn=issue||Number(d.issueCount||0)>0,
         best=e.classes==='best'||e.classes==='perfect'||e.classes==='equal-parent',
         perfect=e.classes==='perfect',alternate=e.classes==='alternative';
+      const rootStock=d.kind==='stock'||d.kind==='stockzero';
       const width=issue?155:d.kind==='receipt'?200:185,height=issue?54:d.kind==='receipt'?94:74;
-      ctx.fillStyle=issue?'#b91c1c':warn&&e.classes==='equal-parent'?'#fee2e2':perfect?'#bbf7d0':best?'#dcfce7':warn?'#fee2e2':alternate?'#f0f2f6':(colors[d.kind]||'#e1edff');
+      // A virtual inventory node is ALWAYS the blue starting point.
+      // Its selected green route remains green; stock issues keep red outlines.
+      ctx.fillStyle=rootStock?'#bfdbfe':issue?'#b91c1c':warn&&e.classes==='equal-parent'?'#fee2e2':perfect?'#bbf7d0':best?'#dcfce7':warn?'#fee2e2':alternate?'#f0f2f6':(colors[d.kind]||'#e1edff');
       ctx.fillRect(p.x-width/2,p.y-height/2,width,height);
       if(showBorders){
         ctx.lineWidth=Math.max(1.6,1.3/sc);
-        ctx.strokeStyle=warn&&e.classes==='equal-parent'?'#b91c1c':perfect?'#066e37':best?'#16803e':warn?'#b91c1c':alternate?'#9da8b7':(borders[d.kind]||'#7791ac');
+        ctx.strokeStyle=rootStock?(warn?'#b91c1c':'#2563eb'):warn&&e.classes==='equal-parent'?'#b91c1c':perfect?'#066e37':best?'#16803e':warn?'#b91c1c':alternate?'#9da8b7':(borders[d.kind]||'#7791ac');
         ctx.strokeRect(p.x-width/2,p.y-height/2,width,height);
       }
       if(showLabels){
@@ -1003,7 +1006,7 @@ const canvas=E('graphCanvas');canvas.style.cssText='';canvas.replaceChildren();g
 cy=window.cytoscape({container:E('graphCanvas'),elements:graphData.elements,layout:{name:'preset'},minZoom:0.08,maxZoom:3.5,boxSelectionEnabled:false,style:[
 {selector:'node',style:{'label':'data(label)','background-color':'#f1f5f9','border-width':2,'border-color':'#94a3b8','shape':'round-rectangle','width':190,'height':82,'text-wrap':'wrap','text-max-width':184,'font-family':'Tahoma, Arial, sans-serif','font-size':13,'text-valign':'center','text-halign':'center','color':'#172c42','padding':7}},
 {selector:'node[kind = "stock"]',style:{'background-color':'#dbeafe','border-color':'#2563eb','width':188,'height':78}},
-{selector:'node[kind = "stockzero"]',style:{'background-color':'#dcfce7','border-color':'#16a34a','width':188,'height':78}},
+{selector:'node[kind = "stockzero"]',style:{'background-color':'#bfdbfe','border-color':'#2563eb','width':188,'height':78}},
 {selector:'node[kind = "review"]',style:{'background-color':'#fef3c7','border-color':'#b45309','width':188,'height':78}},
 {selector:'node[kind = "inbound"]',style:{'background-color':'#ccfbf1','border-color':'#0f766e'}},
 {selector:'node[kind = "receipt"]',style:{'background-color':'#fef3c7','border-color':'#d97706','height':99,'width':196,'text-max-width':188}},
@@ -1022,7 +1025,13 @@ cy=window.cytoscape({container:E('graphCanvas'),elements:graphData.elements,layo
 {selector:'node.best',style:{'background-color':'#dcfce7','border-color':'#15803d','border-width':3,'color':'#14532d'}},
 {selector:'edge.best',style:{'line-style':'solid','line-color':'#15803d','target-arrow-color':'#15803d','width':3.2}},
 {selector:'node.perfect',style:{'background-color':'#bbf7d0','border-color':'#065f46','border-width':4,'color':'#064e3b'}},
-{selector:'edge.perfect',style:{'line-style':'solid','line-color':'#065f46','target-arrow-color':'#065f46','width':4.5}}
+{selector:'edge.perfect',style:{'line-style':'solid','line-color':'#065f46','target-arrow-color':'#065f46','width':4.5}},
+// Last rules intentionally override .best/.perfect and other status colors
+// for VIRTUAL STOCK ROOTS ONLY; green paths and lower-level nodes unchanged.
+{selector:'node[kind = "stock"],node[kind = "stockzero"]',style:{
+ 'background-color':'#bfdbfe','border-color':'#2563eb','border-width':3,'color':'#1e3a8a'}},
+{selector:'node[kind = "stock"][issueCount > 0],node[kind = "stockzero"][issueCount > 0]',style:{
+ 'background-color':'#bfdbfe','border-color':'#b91c1c','border-width':4}}
 ]});
 cy.on('tap','node',evt=>{const id=evt.target.id();if(overview&&id.startsWith('overview:stock:')){const target=id.slice('overview:stock:'.length);if(roots.some(x=>String(x._id)===target)){selected=target;const chooser=E('graphStock');if(chooser)chooser.value=selected;overview=false;closed.clear();selectedNode='stock';const button=E('graphOverview');if(button)button.textContent='نمای کلی همه انبارها';render();}return;}showDetails(id)});
 layout();E('graphStatus').textContent='انبار ← سند آیمد ← رسید سپیدار ← فروش | '+fa(graphData.summary?.perfectRoutes||0)+' ردیف فروش با برابری هر چهار مقدار (سبز پررنگ) · '+fa(graphData.summary?.bestRoutes||0)+' فروش منتخب · '+fa(graphData.summary?.alternatives||0)+' مسیر جایگزین · '+fa(audited.count)+' هشدار. رنگ به معنی تأیید رسمی آیمد نیست.';
