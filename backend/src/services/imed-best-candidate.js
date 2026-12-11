@@ -26,12 +26,17 @@ function textSimilarity(a,b) {
 }
 
 function quantity(v) {
-  const x=Number(normalize(v).replace(/\s/g,'').replace(/[,،]/g,''));
+  const p='۰۱۲۳۴۵۶۷۸۹', a='٠١٢٣٤٥٦٧٨٩';
+  const s=String(v??'').replace(/[۰-۹]/g,c=>String(p.indexOf(c))).replace(/[٠-٩]/g,c=>String(a.indexOf(c)))
+    .replace(/[,،٬\s]/g,'').replace(/٫/g,'.');
+  if(!/^\d+(?:\.\d+)?$/.test(s))return null;
+  const x=Number(s);
   return Number.isFinite(x)&&x>0?x:null;
 }
 
 function jalaliDay(v) {
-  const s=normalize(v).replace(/\s/g,'');
+  const p='۰۱۲۳۴۵۶۷۸۹', a='٠١٢٣٤٥٦٧٨٩';
+  const s=String(v??'').replace(/[۰-۹]/g,c=>String(p.indexOf(c))).replace(/[٠-٩]/g,c=>String(a.indexOf(c))).replace(/\s/g,'').replace(/-/g,'/');
   const m=s.match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/);
   if(!m)return null;
   const y=+m[1],mo=+m[2],d=+m[3];
