@@ -205,12 +205,13 @@ function graphXmlFooter(){
     // Export uses original report and original dates; experimental graph-only controls do not rewrite XML.
     const savedLists=[...graphSupplyLists];let full;graphSupplyLists.clear();try{full=buildAllStockGraph(base,(base.stock||[]).filter(s=>Number(s.remaining)>0));}finally{for(const [k,v] of savedLists)graphSupplyLists.set(k,v);}
     const call=async(url,body)=>{const res=await fetch(url,{credentials:'same-origin',cache:'no-store',...(body?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}:{})});const j=await res.json();if(!res.ok)throw Error(j.error||'دریافت مرجع ناموفق');return j;};
+    const freshness=await call('/api/mihan-daily-files');const sameRun=String(base.run_id||base.summary?.run_id||'')===String(freshness.run_id||'')&&String(base.summary?.snapshot||'')===String(freshness.snapshot||'');if(review===false&&(!freshness.ready_for_daily_xml||!sameRun)){status.textContent=freshness.message+(sameRun?'':' گزارش گراف با نسخه فعال یکسان نیست؛ آن را دوباره دریافت کنید.');return;}const dailyWarning=freshness.ready_for_daily_xml&&sameRun?'':' | فقط بررسی گزارش قدیمی/اعمال‌نشده';
     const current=await call('/api/mihan-xml-review');
     const names=[...new Set((base.allocation||[]).map(a=>graphNorm(a.customer)).filter(Boolean))],codes=[...new Set([...(base.allocation||[]).map(a=>graphNorm(a.receiver_code)),...(current.overrides||[]).map(o=>graphNorm(o.receiver_code))].filter(x=>/^\d{1,20}$/.test(x)))];
     const reference={receivers:[],types:[]};for(let i=0;i<Math.max(names.length,codes.length,1);i+=400){const j=await call('/api/mihan-cycle-reference',{names:names.slice(i,i+400),codes:codes.slice(i,i+400)});reference.receivers.push(...(j.receivers||[]));reference.types.push(...(j.types||[]));}
     reference.receivers=[...new Map(reference.receivers.map(x=>[String(x.receiver_code),x])).values()];
     const inv=graphXmlSplit(base,full,current,reference),ready=inv.filter(x=>x.ready),hold=inv.filter(x=>!x.ready),chosen=review?hold:ready;
-    status.textContent=fa(ready.length)+' فاکتور بدون خطای محلی | '+fa(hold.length)+' فاکتور برای بررسی؛ مجوز و سابقه زنده آیمد تأیید نشده.';
+    status.textContent=fa(ready.length)+' فاکتور بدون خطای محلی | '+fa(hold.length)+' فاکتور برای بررسی؛ مجوز و سابقه زنده آیمد تأیید نشده.'+dailyWarning;
     if(review==='batch'){
      const batches=graphXmlBatchPlan(inv);
      if(!batches.length){status.textContent+=' هیچ فاکتوری برای خروجی وجود ندارد.';return;}
@@ -2043,7 +2044,7 @@ function graphDailyUploadControls(){
  box.append(title,notice,form,actions,status,info);panel.prepend(box);
  const labels={daily_sepidar:'سپیدار',daily_stock_1:'انبار ۱',daily_stock_2:'انبار ۲',daily_stock_3:'انبار ۳',daily_inbound:'اسناد دریافتی',daily_xml_results:'نتایج XML'};
  async function call(body){const res=await fetch('/api/mihan-daily-files',{credentials:'same-origin',cache:'no-store',...(body?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}:{})});const j=await res.json();if(!res.ok)throw Error(j.error||'ارتباط ناموفق');return j;}
- async function show(){try{const data=await call();info.replaceChildren();const list=new Map((data.files||[]).map(f=>[f.kind,f]));for(const [kind,label] of Object.entries(labels)){const f=list.get(kind);info.append(el('p',label+' — '+(f?f.filename+' | '+new Date(f.updated_at).toLocaleString('fa-IR'):'هنوز فایل جدید ذخیره نشده')));}status.textContent=data.message;}catch(e){status.textContent=e.message;}}
+ async function show(){try{const data=await call();info.replaceChildren();const list=new Map((data.files||[]).map(f=>[f.kind,f]));for(const [kind,label] of Object.entries(labels)){const f=list.get(kind);info.append(el('p',label+' — '+(f?f.filename+' | '+new Date(f.updated_at).toLocaleString('fa-IR'):'هنوز فایل جدید ذخیره نشده')));}status.textContent='تاریخ مبنای گزارش: '+(data.snapshot||'نامشخص')+' | امروز: '+(data.today||'نامشخص')+' | '+data.message;}catch(e){status.textContent=e.message;}}
  reload.onclick=show;
  save.onclick=async()=>{
   const stock=[...inputs.stock.files];
