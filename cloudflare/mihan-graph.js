@@ -65,10 +65,15 @@ function selectInboundByStock(report){
   const links=report.inbound_by_stock||{};
   const roots=(report.stock||[]).filter(s=>Number(s.remaining)>0);
   const receiptQtyByStock=new Map(),perfectQtyByStock=new Map(),saleGroups=new Map();
+  const stockLookup=new Map((report.stock||[]).map(s=>[String(s._id),s]));
   for(const row of report.allocation||[]){
     const key=String(row.stock_id),receiptKey=String(row.receipt_id||[row.purchase_no,row.purchase_date].filter(Boolean).join('|'));
-    const n=Number(row.receipt_qty),sale=Number(row.qty);
-    if(!receiptKey||row.receipt_qty===null||row.receipt_qty===undefined||row.receipt_qty===''||!Number.isFinite(n)||n<=0)continue;
+    const stockReceipt=stockLookup.get(key)?.receipt;
+    const sourceReceiptId=String(stockReceipt?.rid||stockReceipt?.receipt_id||stockReceipt?._id||'');
+    const receiptQuantity=row.receipt_qty??(receiptKey===sourceReceiptId?
+      (stockReceipt?.reserved_initial??stockReceipt?.receipt_qty):null);
+    const n=Number(receiptQuantity),sale=Number(row.qty);
+    if(!receiptKey||receiptQuantity===null||receiptQuantity===undefined||receiptQuantity===''||!Number.isFinite(n)||n<=0)continue;
     if(!receiptQtyByStock.has(key))receiptQtyByStock.set(key,new Set());
     receiptQtyByStock.get(key).add(n);
     if(!Number.isFinite(sale)||sale<=0)continue;
@@ -223,7 +228,7 @@ function buildMihanGraph(report, stock, collapsed) {
        ['تاریخ صدور',full.issue_date],['تعداد توزیع',number],
        ['فی ریالی',full.unit_price_rial],['IRC',full.irc],['وضعیت سند',full.status||doc.status],
        ['موقعیت',state],['توزیع آیمد ≤ مانده انبار',valid?'بله':'خیر']],
-      'stock',selectedDocument?'candidate':'alternative');
+      'stock','alternative');
   }
   // Receipt candidates are real source IDs; sales are real allocated lines only.
   const receipts=new Map(),salesByReceipt=new Map(),unlinked=[];
@@ -346,7 +351,7 @@ function buildMihanGraph(report, stock, collapsed) {
          ['امتیاز تطبیق',match?.score??0],
          ['وضعیت',matched?(winner.subset.complete?'جمع فاکتورها به تعداد هدف رسید':'فروش‌های انتخاب‌شده هنوز تعداد هدف را کامل نمی‌کنند'):
            'مسیر جایگزین/ناقص؛ نیازمند بررسی تعداد و اسناد']],
-        parent,winner?'candidate':'alternative');
+        parent,'alternative');
       if(!closed.has(receiptId)){
         if(!sales.length)
           add('sale:empty:'+key,'فاکتور فروش پیدا نشد','review',
@@ -361,7 +366,7 @@ function buildMihanGraph(report, stock, collapsed) {
              ['ردیف سپیدار',sale.sale_line_id],
              ['جایگاه در پوشش تعداد',isChosen?'در جمع فاکتورهای منتخب':'فاکتور جایگزین؛ فعلاً تخصیص داده نشده'],
              ['وضعیت',isChosen?'منتخب پیشنهادی؛ کنترل برابری کل در پایان':'جایگزین/تکراری/خارج از سقف']],
-            receiptId,isChosen?'candidate':'alternative');
+            receiptId,'alternative');
         }
       }
     }
@@ -802,6 +807,9 @@ function auditStockGraph(data,stock,graph){
     if(doc.approved===false)note(id,'وضعیت سند','سند آیمد به عنوان تأییدشده در داده‌ها ثبت نشده است.');
   }
   if(!allocations.length)noteRoot('فروش سپیدار','ردیف فروش قابل اتصال به این کد انبار یافت نشده است.');
+  const remainingAfter=graph.details.stock?.fields.find(x=>x[0]==='مانده بعد از جمع فاکتورهای منتخب')?.[1];
+  if(Number.isFinite(Number(remainingAfter))&&Number(remainingAfter)>0)
+    noteRoot('فروش ناکافی','جمع فاکتورهای انتخاب‌شده هنوز '+fa(remainingAfter)+' عدد از مانده انبار را پوشش نمی‌دهد. فاکتورهای بیشتر باید جستجو شوند.');
   for(const [id,detail] of Object.entries(graph.details)){
     if(id.startsWith('inbound:unmatched:'))note(id,'اتصال اسناد','رسید سپیدار به هیچ سند آیمد واجد ظرفیت وصل نشد.');
     if(id.startsWith('receipt:missing:'))note(id,'رسید سپیدار','رسید واقعی مرتبط با این سند پیدا نشد.');
