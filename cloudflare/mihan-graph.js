@@ -257,34 +257,175 @@ function layoutAllStocks(){
 }
 function renderOverview(){
   const positive=allRoots.filter(x=>Number(x.remaining)>0);
-  if(!positive.length){E('graphStatus').textContent='کد انباری با باقی‌مانده مثبت یافت نشد';return}
-  if(typeof window.cytoscape!=='function'){E('graphStatus').textContent='گراف بارگذاری نشد';return}
+  if(!positive.length){E('graphStatus').textContent='هیچ کد انبار با باقی‌مانده مثبت یافت نشد.';return}
   if(cy){cy.destroy();cy=null}
-  const canvas=E('graphCanvas');if(!canvas)return;
-  canvas.replaceChildren();
-  canvas.style.cssText='height:76vh;min-height:480px;background:#f6f9ff;direction:ltr';
+  const host=E('graphCanvas');if(!host)return;
+  host.replaceChildren();
+  host.style.cssText='height:78vh;min-height:460px;direction:ltr;touch-action:none;overflow:hidden;position:relative;background:#f7faff';
   graphData=buildAllStockGraph(report,positive);
-  const style=[
-    {selector:'node',style:{'label':'data(label)','background-color':'#dceaff','border-color':'#3573b5','border-width':2,'shape':'round-rectangle','width':180,'height':70,'text-wrap':'wrap','text-max-width':174,'font-family':'Tahoma, Arial, sans-serif','font-size':12,'color':'#173553','text-valign':'center','text-halign':'center','padding':5,'min-zoomed-font-size':8}},
-    {selector:'node[kind = "inbound"]',style:{'background-color':'#dff5f2','border-color':'#14876e'}},
-    {selector:'node[kind = "receipt"]',style:{'background-color':'#fff0cb','border-color':'#c48725'}},
-    {selector:'node[kind = "sale"]',style:{'background-color':'#eae5ff','border-color':'#7662b9'}},
-    {selector:'node[issueCount > 0]',style:{'background-color':'#ffe0e0','border-color':'#c62828','border-width':3,'color':'#8b1d1d'}},
-    {selector:'node[kind = "issue"]',style:{'background-color':'#c62828','border-color':'#8e1818','color':'#fff','width':155,'height':55,'font-size':11}},
-    {selector:'node:selected',style:{'border-width':5,'border-color':'#111827'}},
-    {selector:'edge',style:{'curve-style':'taxi','taxi-direction':'horizontal','width':1.4,'line-color':'#8eacc6','target-arrow-color':'#587eae','target-arrow-shape':'triangle','arrow-scale':1.2}},
-    {selector:'.candidate',style:{'line-style':'dashed'}},
-    {selector:'.proposed',style:{'line-color':'#7f70ba','target-arrow-color':'#7f70ba'}},
-    {selector:'.problem',style:{'line-style':'dashed','line-color':'#d32f2f','target-arrow-color':'#d32f2f','width':2.4}}
-  ];
-  cy=window.cytoscape({container:canvas,elements:graphData.elements,layout:{name:'preset'},style,
-    minZoom:.0001,maxZoom:5,boxSelectionEnabled:false,pixelRatio:1,wheelSensitivity:.15,hideEdgesOnViewport:true,textureOnViewport:true});
-  cy.on('tap','node',event=>showDetails(event.target.id()));
-  layoutAllStocks();
-  E('graphStatus').textContent='گراف کاملِ '+fa(graphData.stockCount)+' کد انبار با باقی‌مانده مثبت، '+fa(graphData.saleNodes)+' ردیف فروش، '+fa(graphData.problems)+' هشدار. گره و فرزند قرمز = مورد مشکوک یا مشکل‌دار؛ برای خواندن بزرگ‌نمایی کنید.';
-  E('graphDetails').replaceChildren(el('h4','راهنمای درخت کلی'),el('p','از راست به چپ: انبار مجازی (آبی)، سند آیمد (سبزآبی)، رسید سپیدار (زرد)، فروش (بنفش). گره‌های دارای ایراد و فرزندان هشدار قرمزند. همه شاخه‌ها باز هستند.'));
-  const cats=Object.entries(graphData.categories).sort((a,b)=>b[1]-a[1]);
-  if(cats.length)E('graphDetails').append(el('p','دلایل هشدار: '+cats.slice(0,12).map(([k,n])=>k+' '+fa(n)).join('، ')));
+  const canvas=el('canvas');
+  canvas.style.cssText='display:block;width:100%;height:100%;touch-action:none;cursor:grab';
+  canvas.setAttribute('aria-label','گراف تمام انبارهای مجازی با مانده مثبت؛ حرکت برای جابه‌جایی و بزرگ‌نمایی برای دیدن شاخه‌ها');
+  host.append(canvas);
+  const ctx=canvas.getContext('2d',{alpha:false});
+  if(!ctx){E('graphStatus').textContent='نمایش گراف روی این دستگاه در دسترس نیست.';return}
+  const nodes=graphData.elements.filter(e=>e.group==='nodes');
+  const edges=graphData.elements.filter(e=>e.group==='edges');
+  const index=new Map(nodes.map(e=>[e.data.id,e.data]));
+  const childMap=new Map(nodes.map(e=>[e.data.id,[]]));
+  for(const e of edges)childMap.get(e.data.source)?.push(e.data.target);
+  const countCache=new Map();
+  const countLeaves=id=>{
+    if(countCache.has(id))return countCache.get(id);
+    const children=childMap.get(id)||[];
+    const count=children.length?children.reduce((n,k)=>n+countLeaves(k),0):1;
+    countCache.set(id,count);return count;
+  };
+  const columns=16,laneWidth=1660,leafHeight=88,betweenTrees=175;
+  const heights=Array(columns).fill(90),positions=new Map();
+  // Balance each self-contained four-level tree across a wide overview map.
+  // No tree is hidden: every stock, IMED candidate, receipt, sale and warning is laid out.
+  const ranked=graphData.roots.map(id=>({id,leaves:countLeaves(id)})).sort((a,b)=>b.leaves-a.leaves);
+  for(const {id,leaves} of ranked){
+    const col=heights.indexOf(Math.min(...heights)),top=heights[col];
+    let leaf=0;
+    function place(n,depth,parentX){
+      const children=childMap.get(n)||[];
+      const ys=children.map(k=>place(k,depth+1,0));
+      const y=ys.length?(ys[0]+ys[ys.length-1])/2:top+45+(leaf++)*leafHeight;
+      const x=col*laneWidth+1430-290*Math.min(depth,5);
+      positions.set(n,{x,y});return y;
+    }
+    place(id,0,0);
+    heights[col]+=Math.max(leafHeight,leaves*leafHeight)+betweenTrees;
+  }
+  const graphWidth=columns*laneWidth,graphHeight=Math.max(...heights);
+  const view={scale:1,x:0,y:0},ptrs=new Map();
+  let w=1,h=1,dpr=1,frame=0,disposed=false,moved=false;
+  const colors={stock:'#dbeafe',stockzero:'#dbeafe',inbound:'#d7f3ee',receipt:'#fff0c9',sale:'#ece5ff',review:'#ffe7d1',issue:'#b91c1c'};
+  const borders={stock:'#2563eb',stockzero:'#2563eb',inbound:'#0f766e',receipt:'#c88a1b',sale:'#7661bd',review:'#cc8527',issue:'#7f1d1d'};
+  const redraw=()=>{if(disposed||frame)return;frame=requestAnimationFrame(()=>{frame=0;paint()})};
+  const fit=()=>{
+    view.scale=Math.max(.00015,Math.min(4,(w-34)/graphWidth,(h-34)/graphHeight));
+    view.x=(w-graphWidth*view.scale)/2;
+    view.y=(h-graphHeight*view.scale)/2;
+    redraw();
+  };
+  const resize=()=>{
+    if(disposed)return;
+    const rect=host.getBoundingClientRect();
+    const prevW=w,prevH=h;
+    w=Math.max(1,Math.round(rect.width));h=Math.max(1,Math.round(rect.height));
+    dpr=Math.max(1,Math.min(2,window.devicePixelRatio||1));
+    canvas.width=Math.max(1,Math.round(w*dpr));
+    canvas.height=Math.max(1,Math.round(h*dpr));
+    if(prevW===1||prevH===1)fit();
+    else {view.x+=(w-prevW)/2;view.y+=(h-prevH)/2;redraw();}
+  };
+  const zoomAt=(scale,x,y)=>{
+    const next=Math.max(.00015,Math.min(5,scale));
+    const worldX=(x-view.x)/view.scale,worldY=(y-view.y)/view.scale;
+    view.scale=next;view.x=x-worldX*next;view.y=y-worldY*next;redraw();
+  };
+  const pos=id=>positions.get(id);
+  const visible=(p,worldLeft,worldTop,worldRight,worldBottom)=>
+    p&&p.x+200>=worldLeft&&p.x-200<=worldRight&&p.y+100>=worldTop&&p.y-100<=worldBottom;
+  function paint(){
+    if(disposed)return;
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    ctx.fillStyle='#f7faff';ctx.fillRect(0,0,w,h);
+    const sc=view.scale,left=-view.x/sc-250,top=-view.y/sc-160,right=(w-view.x)/sc+250,bottom=(h-view.y)/sc+160;
+    ctx.save();
+    ctx.setTransform(dpr*sc,0,0,dpr*sc,dpr*view.x,dpr*view.y);
+    const showEdges=sc>.012,showLabels=sc>.18,showBorders=sc>.05;
+    if(showEdges){
+      ctx.lineWidth=Math.max(1.1,1/sc);
+      for(const e of edges){
+        const p=pos(e.data.source),q=pos(e.data.target);
+        if(!p||!q)continue;
+        if(Math.max(p.x,q.x)<left||Math.min(p.x,q.x)>right||Math.max(p.y,q.y)<top||Math.min(p.y,q.y)>bottom)continue;
+        const warn=e.classes==='problem';
+        ctx.strokeStyle=warn?'#ce2929':e.classes==='proposed'?'#8070bd':'#a5b6c8';
+        ctx.setLineDash(warn?[9,7]:e.classes==='candidate'?[5,6]:[]);
+        ctx.beginPath();ctx.moveTo(p.x-90,p.y);const mid=(p.x+q.x)/2;
+        ctx.lineTo(mid,p.y);ctx.lineTo(mid,q.y);ctx.lineTo(q.x+90,q.y);ctx.stroke();
+        if(sc>.09){ctx.fillStyle=ctx.strokeStyle;ctx.beginPath();ctx.moveTo(q.x+90,q.y);ctx.lineTo(q.x+100,q.y-5);ctx.lineTo(q.x+100,q.y+5);ctx.closePath();ctx.fill();}
+      }
+    }
+    ctx.setLineDash([]);
+    for(const e of nodes){
+      const d=e.data,p=pos(d.id);
+      if(!visible(p,left,top,right,bottom))continue;
+      const issue=d.kind==='issue',warn=issue||Number(d.issueCount||0)>0;
+      const width=issue?155:185,height=issue?54:74;
+      ctx.fillStyle=warn?(issue?'#b91c1c':'#fee2e2'):(colors[d.kind]||'#e1edff');
+      ctx.fillRect(p.x-width/2,p.y-height/2,width,height);
+      if(showBorders){
+        ctx.lineWidth=Math.max(1.6,1.3/sc);
+        ctx.strokeStyle=warn?'#b91c1c':(borders[d.kind]||'#7791ac');
+        ctx.strokeRect(p.x-width/2,p.y-height/2,width,height);
+      }
+      if(showLabels){
+        const rows=String(d.label||'').split('\n').slice(0,4);
+        ctx.fillStyle=issue?'white':warn?'#7f1d1d':'#18344e';
+        ctx.font='13px Tahoma,Arial,sans-serif';
+        ctx.textAlign='center';ctx.textBaseline='middle';
+        const start=p.y-(rows.length-1)*14/2;
+        for(let i=0;i<rows.length;i++)ctx.fillText(rows[i],p.x,start+i*14,width-12);
+      }
+    }
+    ctx.restore();
+  }
+  const hit=(x,y)=>{
+    const wx=(x-view.x)/view.scale,wy=(y-view.y)/view.scale;
+    for(let i=nodes.length-1;i>=0;i--){
+      const d=nodes[i].data,p=pos(d.id);
+      if(p&&Math.abs(wx-p.x)<=94&&Math.abs(wy-p.y)<=39)return d.id;
+    }
+    return null;
+  };
+  const local=e=>{const r=canvas.getBoundingClientRect();return {x:e.clientX-r.left,y:e.clientY-r.top}};
+  canvas.addEventListener('wheel',e=>{e.preventDefault();const p=local(e);zoomAt(view.scale*(e.deltaY<0?1.22:.82),p.x,p.y)},{passive:false});
+  canvas.addEventListener('pointerdown',e=>{
+    const p=local(e);ptrs.set(e.pointerId,p);moved=false;
+    try{canvas.setPointerCapture(e.pointerId)}catch{}
+    canvas.style.cursor='grabbing';
+  });
+  canvas.addEventListener('pointermove',e=>{
+    if(!ptrs.has(e.pointerId))return;
+    const previous=ptrs.get(e.pointerId),current=local(e);ptrs.set(e.pointerId,current);
+    if(ptrs.size===2){
+      const before=[...ptrs.entries()].map(([k,v])=>k===e.pointerId?previous:v);
+      const after=[...ptrs.values()];
+      const distance=arr=>Math.hypot(arr[0].x-arr[1].x,arr[0].y-arr[1].y);
+      const midpoint=arr=>({x:(arr[0].x+arr[1].x)/2,y:(arr[0].y+arr[1].y)/2});
+      const pre=midpoint(before),post=midpoint(after),factor=distance(after)/Math.max(1,distance(before));
+      view.x+=post.x-pre.x;view.y+=post.y-pre.y;
+      zoomAt(view.scale*factor,post.x,post.y);
+    } else {view.x+=current.x-previous.x;view.y+=current.y-previous.y;redraw()}
+    moved=true;
+  });
+  canvas.addEventListener('pointerup',e=>{
+    const p=local(e),id=!moved&&ptrs.size===1?hit(p.x,p.y):null;
+    ptrs.delete(e.pointerId);canvas.style.cursor='grab';
+    if(id)showDetails(id);
+  });
+  canvas.addEventListener('pointercancel',e=>{ptrs.delete(e.pointerId);canvas.style.cursor='grab'});
+  cy={
+    destroy(){disposed=true;if(frame)cancelAnimationFrame(frame);ptrs.clear();canvas.remove()},
+    resize,
+    fit,
+    zoom(arg){if(arg===undefined)return view.scale;if(typeof arg==='number'){zoomAt(arg,w/2,h/2);return}if(arg?.level)zoomAt(arg.level,arg.renderedPosition?.x??w/2,arg.renderedPosition?.y??h/2);return view.scale},
+    minZoom(){return .00015},
+    maxZoom(){return 5},
+    width(){return w},
+    height(){return h}
+  };
+  resize();
+  E('graphStatus').textContent='نمای کلی گرافی: '+fa(graphData.stockCount)+' کد با باقی‌مانده مثبت، '+fa(graphData.saleNodes)+' ردیف فروش، '+fa(graphData.problems)+' هشدار. قرمز = مشکل یا ارتباط نامطمئن. با دو انگشت یا چرخ ماوس بزرگ‌نمایی و جابه‌جا کنید.';
+  const categories=Object.entries(graphData.categories).sort((a,b)=>b[1]-a[1]);
+  E('graphDetails').replaceChildren(el('h4','راهنمای گراف'),el('p','انبار مجازی (آبی) ← سند آیمد (سبزآبی) ← رسید سپیدار (زرد) ← فروش (بنفش). گره‌های مشکل‌دار و فرزندان هشدار قرمز هستند.'));
+  if(categories.length)E('graphDetails').append(el('p','دلایل هشدار: '+categories.slice(0,10).map(([key,n])=>key+' '+fa(n)).join('، ')));
   E('graphBranch').disabled=true;
 }
 
