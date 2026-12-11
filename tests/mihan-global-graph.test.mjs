@@ -134,3 +134,35 @@ test('no receiver reference may fake a verified status',()=>{
  const data=fixture({reference:false});
  assert.equal(ReceiverReferenceSpecification.evaluate(data,'99065020').state,'unverified');
 });
+
+test('capacity shared across two stocks is spread to give each one verified sale',()=>{
+ const report={
+  stock:[
+   {_id:'sA',inventory_code:'10001',remaining:80,irc:'IRC',item_name:'گان'},
+   {_id:'sB',inventory_code:'10002',remaining:80,irc:'IRC',item_name:'گان'}],
+  inbound_documents:[{_id:'doc',qty:80,approved:true,irc:'IRC',
+    document_no:'D8',distribution_date:'1403/09/20'}],
+  inbound_by_stock:{
+    sA:[{inbound_line_id:'doc',qty:80,document_no:'D8'}],
+    sB:[{inbound_line_id:'doc',qty:80,document_no:'D8'}]},
+  receipt_original_qty:{receipt:{source:'STORE',original_qty:100,document_no:'R8'}},
+  receiver_reference:{123:{name:'بیمارستان',eligible_reference:1,status:'فعال'}},
+  allocation:[]
+ };
+ for(const stock_id of ['sA','sB']){
+   for(let i=0;i<2;i++)report.allocation.push({stock_id,receipt_id:'receipt',
+     purchase_no:'R8',receipt_qty:100,qty:40,sale_line_id:'sale'+i,
+     invoice_no:'1403_88'+i,invoice_date:'1403/09/20',
+     receiver_code:'123',unit_price_rial:1000});
+ }
+ const result=run(report);
+ assert.equal(result.proposedReduction,80);
+ assert.equal(result.coveredStockCount,2);
+ assert.equal(result.selectedSales,2);
+ assert.equal(node(result,'stock:sA').data.consumedQty,40);
+ assert.equal(node(result,'stock:sB').data.consumedQty,40);
+ assert.equal(node(result,'imed:doc').data.residualQty,0);
+ assert.equal(node(result,'receipt:receipt').data.consumedQty,80);
+ assert.equal(node(result,'sale:sale0').data.consumedQty,40);
+ assert.equal(node(result,'sale:sale1').data.consumedQty,40);
+});
