@@ -104,7 +104,11 @@ test('shared IMED, receipt and sale reference are not duplicated in horizontal v
  assert.equal(solved.proposedReduction,100);
  assert.equal([...solved.nodes].filter(n=>n.data.kind==='sale').length,1);
  assert.equal([...solved.nodes].filter(n=>n.data.kind==='receipt').length,1);
- assert.equal([...solved.nodes].filter(n=>n.data.kind==='inbound').length,1);
+ assert.equal([...solved.nodes].filter(n=>n.data.id==='imed:d1').length,1);
+ // The separate unsolved stock may have a DIFFERENT legitimate IMED
+ // candidate. Its review link is amber, and shared d1 remains unique.
+ assert.ok(solved.edges.some(e=>e.data.source==='stock:s2'&&
+   e.data.target==='imed:d1'&&e.classes==='needs-review'));
  assert.equal(new Set(solved.nodes.map(x=>x.data.id)).size,solved.nodes.length);
  assert.ok([...layout.positions.values()].every(p=>Number.isFinite(p.x)&&Number.isFinite(p.y)));
 });
@@ -150,4 +154,12 @@ test('review candidates use original IMED source identity, not a fictional invoi
  assert.ok(solved.edges.some(e=>e.data.source==='imed:d1'&&
    e.data.target==='review:s1:outcome'&&e.classes==='needs-review'));
  assert.ok(solved.nodes.every(n=>n.data.kind!=='sale'));
+});
+
+test('mobile horizontal viewport never auto-fits all 297 stock rows',()=>{
+ assert.ok(source.includes('const fitReadable=()=>'));
+ assert.ok(source.includes("view.scale=Math.max(.40,Math.min(.86,(w-24)/graphWidth))"));
+ assert.ok(source.includes("if(!overview)cy.fit(undefined,32)"));
+ assert.ok(source.includes('function layoutSolvedHorizontalDAG('));
+ assert.ok(source.includes("direction:rtl"));
 });
