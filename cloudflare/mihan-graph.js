@@ -199,7 +199,7 @@ function graphStockSummaryRender(data,full){
  const box=E('graphStockTotals');if(!box)return;
  if(!data){box.replaceChildren(el('p','ابتدا گزارش انبار را دریافت کنید.'));return;}
  try{
-  let stats=stockTotalsCache.get(data);if(full||!stats){stats=graphStockTotals(data,full||buildAllStockGraph(data,(data.stock||[]).filter(s=>Number(s.remaining)>0)));stockTotalsCache.set(data,stats);}
+  let stats=stockTotalsCache.get(data);if(full||!stats){stats=graphStockTotals(data,full||matchingGraphFor(data));stockTotalsCache.set(data,stats);}
   const h=el('h3','خلاصه کل انبار مجازی و فاکتورهای درخت');h.style.cssText='font-size:16px;margin:0 0 10px';
   const grid=el('div');grid.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px';
   for(const [label,value] of [['مانده کل انبار مجازی',fa(stats.balance)+' عدد'],['فاکتورهای یکتای پیدا شده',fa(stats.invoices)+' فاکتور'],['کاهش پیشنهادی انبار',fa(stats.reduction)+' عدد'],['درصد کاهش پیشنهادی',stats.percent.toLocaleString('fa-IR',{maximumFractionDigits:2})+'٪'],['مانده پس از کاهش',fa(stats.remaining)+' عدد'],['فاکتورهای دارای مسیر منتخب',fa(stats.selectedInvoices)+' فاکتور']]){
@@ -227,7 +227,7 @@ function graphXmlFooter(){
    try{
     const base=liveReport||storedReport;if(!base)throw Error('گزارش مبنا یافت نشد');
     // Export uses original report and original dates; graph-only edits do not rewrite XML.
-    const full=buildAllStockGraph(base,(base.stock||[]).filter(s=>Number(s.remaining)>0));graphStockSummaryRender(base,full);
+    const full=matchingGraphFor(base);graphStockSummaryRender(base,full);
     const call=async(url,body)=>{const res=await fetch(url,{credentials:'same-origin',cache:'no-store',...(body?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}:{})});const j=await res.json();if(!res.ok)throw Error(j.error||'دریافت مرجع ناموفق');return j;};
     const freshness=await call('/api/mihan-daily-files');const sameRun=String(base.run_id||base.summary?.run_id||'')===String(freshness.run_id||'')&&String(base.summary?.snapshot||'')===String(freshness.snapshot||'');if(review===false&&(!freshness.ready_for_daily_xml||!sameRun)){status.textContent=freshness.message+(sameRun?'':' گزارش گراف با نسخه فعال یکسان نیست؛ آن را دوباره دریافت کنید.');return;}const dailyWarning=freshness.ready_for_daily_xml&&sameRun?'':' | فقط بررسی گزارش قدیمی/اعمال‌نشده';
     const current=await call('/api/mihan-xml-review');
@@ -1016,6 +1016,50 @@ function compositeSalesFallback(report,stock,sourceNodes,sourceLinks){
   return result;
 }
 
+
+let matchingAttempt=0;const matchingBest=new Map();
+const matchingGraphCache=new WeakMap();
+function matchingClaimKey(c){return JSON.stringify([c.root,c.imed,c.receipt,c.sale,c.qty]);}
+function improveGraphClaims(claims,capacity,invoiceOf,attempt,previous=[]){
+ const unique=new Map();for(const c of claims){if(!Number.isSafeInteger(c.qty)||c.qty<=0||![c.root,c.imed,c.receipt,c.sale].every(id=>Number.isFinite(capacity.get(id))&&capacity.get(id)>=c.qty))continue;const k=matchingClaimKey(c);if(!unique.has(k))unique.set(k,c);}
+ const list=[...unique.values()],keys=new Map(list.map(c=>[matchingClaimKey(c),c]));
+ const resources=c=>[c.root,c.imed,c.receipt,c.sale];
+ const stats=paths=>({invoices:new Set(paths.map(c=>invoiceOf(c.sale)).filter(Boolean)).size,qty:paths.reduce((n,c)=>n+c.qty,0),rows:paths.length,perfect:paths.filter(c=>c.perfect).length});
+ const pack=(order,seed=[],preferCover=false)=>{
+  const used=new Map(),sales=new Set(),covered=new Set(),out=[];
+  const add=c=>{if(!c||sales.has(c.sale)||!resources(c).every(id=>(used.get(id)||0)+c.qty<=capacity.get(id)))return;for(const id of resources(c))used.set(id,(used.get(id)||0)+c.qty);sales.add(c.sale);covered.add(c.root);out.push(c);};
+  seed.forEach(add);if(preferCover){order.filter(c=>c.perfect).forEach(add);for(const c of order)if(!covered.has(c.root))add(c);}
+  order.forEach(add);return out;
+ };
+ let best=pack(list,[],true),score=stats(best);
+ const accept=p=>{const s=stats(p);if(s.invoices>=score.invoices&&s.qty>=score.qty&&(s.invoices>score.invoices||s.qty>score.qty||s.rows>score.rows||(s.rows===score.rows&&s.perfect>score.perfect))){best=p;score=s;}};
+ if(previous.length)accept(pack([],previous.map(k=>keys.get(k)).filter(Boolean)));
+ const baseline={...score};if(attempt<=0)return {paths:best,score,baseline,trials:0};
+ const options=new Map();for(const c of list)options.set(c.sale,(options.get(c.sale)||0)+1);
+ let seed=(Math.imul(attempt,2654435761)>>>0)||1;const rand=()=>{seed^=seed<<13;seed^=seed>>>17;seed^=seed<<5;return(seed>>>0)/4294967296;};
+ const randomOrder=()=>{const a=list.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(rand()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;};
+ const invFreq=new Map();for(const c of list){const k=invoiceOf(c.sale);if(k)invFreq.set(k,(invFreq.get(k)||0)+1);}
+ const orders=[list.slice().sort((a,b)=>a.qty-b.qty),list.slice().sort((a,b)=>b.qty-a.qty),list.slice().sort((a,b)=>(options.get(a.sale)||0)-(options.get(b.sale)||0)||a.qty-b.qty),list.slice().sort((a,b)=>(invFreq.get(invoiceOf(a.sale))||0)-(invFreq.get(invoiceOf(b.sale))||0)||a.qty-b.qty)];
+ for(const order of orders)accept(pack(order));
+ // Bounded multi-start search: keep only Pareto improvements over incumbent.
+ for(let i=0;i<12;i++){const order=randomOrder();accept(pack(order));const retained=best.filter(()=>rand()>.20);accept(pack(order,retained));}
+ return {paths:best,score,baseline,trials:28};
+}
+function matchingGraphFor(data){let full=matchingGraphCache.get(data);if(!full){full=buildAllStockGraph(data,(data.stock||[]).filter(s=>Number(s.remaining)>0));matchingGraphCache.set(data,full);}return full;}
+function applyMatchingPlanToStock(part,stock,full){
+ const sid=String(stock._id),claims=(full.exportClaims||[]).filter(c=>String(c.stock_id)===sid),selected=new Set(),selectedEdges=new Set(),globalToLocal=new Map();
+ const globalId=n=>{const id=n.data.id,fields=part.details[id]?.fields||[],v=k=>fields.find(x=>x[0]===k)?.[1];if(id==='stock')return 'stock:'+sid;if(id.startsWith('inbound:')&&v('شناسه ردیف'))return 'imed:'+String(v('شناسه ردیف'));if(id.startsWith('receipt:'))return id;if(id.startsWith('sale:')&&v('ردیف سپیدار'))return 'sale:'+String(v('ردیف سپیدار'));return null;};
+ for(const n of part.elements.filter(e=>e.group==='nodes')){const g=globalId(n);if(g&&!globalToLocal.has(g))globalToLocal.set(g,n.data.id);}
+ for(const c of claims){const chain=[c.root,c.imed,c.receipt,c.sale];for(const g of chain){if(!globalToLocal.has(g))continue;selected.add(globalToLocal.get(g));}
+  for(let i=1;i<chain.length;i++){const a=globalToLocal.get(chain[i-1]),b=globalToLocal.get(chain[i]);if(a&&b)selectedEdges.add(JSON.stringify([a,b]));}}
+ const edges=new Set(part.elements.filter(e=>e.group==='edges').map(e=>JSON.stringify([e.data.source,e.data.target])));
+ for(const key of selectedEdges)if(!edges.has(key)){const [source,target]=JSON.parse(key);part.elements.push({group:'edges',data:{id:'selected-path:'+key,source,target},classes:'best'});}
+ for(const e of part.elements){if(e.group==='edges'){if(selectedEdges.has(JSON.stringify([e.data.source,e.data.target])))e.classes='best';else if(['best','perfect','equal-parent'].includes(e.classes))e.classes='alternative';}
+ else if(e.group==='nodes'){if(selected.has(e.data.id))e.classes='best';else if(['best','perfect','equal-parent'].includes(e.classes))e.classes='alternative';}}
+ const root=part.details.stock;if(root)root.fields.push(['فاکتورهای منتخب در تطبیق سراسری',new Set(claims.map(c=>graphInvoiceIdentity(full.details[c.sale]?.fields)).filter(Boolean)).size],['کاهش پیشنهادی غیرتکراری',claims.reduce((n,c)=>n+c.qty,0)]);
+ return part;
+}
+
 function buildAllStockGraph(data,stocks){
   const out={elements:[],details:{},roots:[],stockCount:0,problems:0,categories:{},
     saleNodes:0,sharedNodes:0,duplicateReferences:0,conflicts:0,selectedSales:0,
@@ -1204,26 +1248,14 @@ function buildAllStockGraph(data,stocks){
   const eligibleClaims=claims.filter(c=>c.receiverState==='verified'&&
     c.dateLag!==null&&SaleDateSpecification.admissible(c.dateLag));
   const coveredStocks=new Set();
-  const allocate=c=>{
-    if(takenSales.has(c.sale)||
-       ![c.root,c.imed,c.receipt,c.sale].every(id=>canUse(id,c.qty))){
-      out.conflicts++;return false;
-    }
-    takenSales.add(c.sale);
-    for(const id of [c.root,c.imed,c.receipt,c.sale])
-      consumed.set(id,used(id)+c.qty);
-    chosenClaims.push(c);
-    coveredStocks.add(c.root);
-    return true;
-  };
-  // First protect full four-way equalities, including several sales making
-  // up a complete receipt. The live view is a safe heuristic; the offline
-  // CP-SAT engine remains the source of any optimality certificate.
-  for(const c of eligibleClaims)if(c.perfect)allocate(c);
-  for(const c of eligibleClaims)
-    if(!c.perfect&&!coveredStocks.has(c.root))allocate(c);
-  for(const c of eligibleClaims)
-    if(!c.perfect&&!takenSales.has(c.sale))allocate(c);
+  const invOf=id=>graphInvoiceIdentity(out.details[id]?.fields);
+  const scope=String(data.run_id||data.summary?.run_id||'')+'|'+String(data.summary?.snapshot||'');
+  const signature=JSON.stringify([scope,[...remaining.entries()].sort((a,b)=>a[0].localeCompare(b[0])),eligibleClaims.map(c=>[matchingClaimKey(c),invOf(c.sale),!!c.perfect]).sort((a,b)=>a[0].localeCompare(b[0]))]);
+  const prior=matchingBest.get(signature)||[];
+  const result=improveGraphClaims(eligibleClaims,remaining,invOf,matchingAttempt,prior);
+  matchingBest.delete(signature);matchingBest.set(signature,result.paths.map(matchingClaimKey));while(matchingBest.size>4)matchingBest.delete(matchingBest.keys().next().value);
+  for(const c of result.paths){takenSales.add(c.sale);for(const id of [c.root,c.imed,c.receipt,c.sale])consumed.set(id,used(id)+c.qty);chosenClaims.push(c);coveredStocks.add(c.root);}
+  out.matchingSearch={attempt:matchingAttempt,trials:result.trials,score:result.score,baseline:result.baseline};
   out.eligibleRealSaleCandidates=eligibleClaims.length;
   out.unverifiedCandidates=claims.length-eligibleClaims.length;
   out.coveredStockCount=coveredStocks.size;
@@ -2113,7 +2145,7 @@ function stockDiagramSvg(part,s,preview=false,onNode){
  svg.append(g);}
  return svg;
 }
-function stockDiagramPart(s){const part=buildMihanGraph(report,s,new Set());const audit=auditStockGraph(report,s,part);return {part,audit};}
+function stockDiagramPart(s){const part=buildMihanGraph(report,s,new Set());const audit=auditStockGraph(report,s,part);const full=matchingGraphFor(report);applyMatchingPlanToStock(part,s,full);return {part,audit};}
 function stockDiagramShell(){const host=E('graphCanvas');if(!host||!report)return null;if(cy){cy.destroy();cy=null;}installStockCardsStyle();if(!E('msd-css')){const st=el('style');st.id='msd-css';st.textContent='.msd-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}.msd-card{min-width:0;background:#fff;border:1px solid #d5e0ec;border-radius:10px;padding:8px;display:flex;flex-direction:column;gap:6px;cursor:pointer;color:#20364b;font:inherit;text-align:right}.msd-card strong{line-height:1.7;overflow-wrap:anywhere}.msd-preview{height:180px;display:flex;align-items:flex-start;justify-content:center;overflow:hidden;background:#f8fafc;border-radius:6px}.msd-preview svg{width:100%;height:100%}.msd-viewport{overflow:auto;direction:ltr;max-height:76vh;min-height:320px;background:white;border:1px solid #dbe3eb;border-radius:10px;padding:10px}.msd-viewport svg{display:block;max-width:none;margin:auto}.msd-card:hover{border-color:#2563eb}.msd-card:focus-visible,.msd-svg g:focus-visible{outline:2px solid #2563eb}@container(max-width:1100px){.msd-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}@container(max-width:620px){.msd-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}';document.head.append(st);}
  host.className=host.className.replace(/\bmsc-host\b/g,'').trim()+' msc-host';host.style.cssText='';host.replaceChildren();
  for(const id of ['graphInventorySearch','graphInventoryReset','graphTileColumns','graphGlobalSelectedOnly','graphFit','graphZoomIn','graphZoomOut','graphBranch','graphExpand'])if(E(id))E(id).hidden=true;return host;}
@@ -2234,13 +2266,15 @@ async function loadLive(){
     if(!response.ok)throw Error(payload.error||'دسترسی به گزارش به‌روزرسانی ممکن نیست');
     if(payload.source!=='database'||!Array.isArray(payload.stock)||!Array.isArray(payload.allocation))
       throw Error('گزارش دریافت‌شده کامل نیست');
-    liveReport=payload;
+    const priorReport=liveReport||storedReport;const before=priorReport?matchingGraphFor(priorReport):null;
+    matchingAttempt++;const improved=matchingGraphFor(payload);liveReport=payload;
     if(storedReport)refresh(storedReport,storedRoots);
+    graphStockSummaryRender(payload,improved);
     const run=String(payload.run_id||payload.summary?.run_id||'گزارش فعال');
     const snapshot=String(payload.summary?.snapshot||'تاریخ نامشخص');
     const now=new Date().toLocaleString('fa-IR');
     source.textContent='گزارش فعال '+run+' · تاریخ داده '+snapshot+' · آخرین دریافت '+now+' · بدون ورود خودکار فایل جدید';
-    E('graphStatus').textContent+=' · اطلاعات نمودار از آخرین گزارش ذخیره‌شده دوباره خوانده شد.';
+    const result=improved.matchingSearch;const previous=result.baseline;source.textContent+=' | تلاش تطبیق '+fa(matchingAttempt)+' | '+fa(result.trials)+' روش بررسی شد | فاکتورهای منتخب '+fa(result.score.invoices)+' | کاهش '+fa(result.score.qty)+' عدد | بهبود این تلاش: '+fa(result.score.invoices-previous.invoices)+' فاکتور و '+fa(result.score.qty-previous.qty)+' عدد.';
   }catch(error){
     source.textContent='دریافت گزارش ناموفق: '+(error.message||'خطا')+'؛ داده‌های قبلی حذف نشدند.';
   }finally{
