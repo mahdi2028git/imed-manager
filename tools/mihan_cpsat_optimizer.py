@@ -38,6 +38,49 @@ def _unique_index(rows: list[dict], name: str) -> dict[str, dict]:
     return result
 
 
+
+
+# Exact Jalali day differences for the inventory's 1390–1413 operating range.
+# Unknown/unparseable dates stay pending rather than silently passing.
+def jalali_day_number(value: object) -> int | None:
+    import re
+    if value is None:
+        return None
+    digits = str(value).translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩",
+                                             "01234567890123456789"))
+    m = re.fullmatch(r"(\d{4})[/-](\d{1,2})[/-](\d{1,2})", digits)
+    if m is None:
+        return None
+    y, mon, day = (int(x) for x in m.groups())
+    if not 1390 <= y <= 1413 or not 1 <= mon <= 12:
+        return None
+    is_leap = lambda year: year % 33 in (1, 5, 9, 13, 17, 22, 26, 30)
+    last = 31 if mon <= 6 else 30 if mon <= 11 else 30 if is_leap(y) else 29
+    if not 1 <= day <= last:
+        return None
+    previous = sum(366 if is_leap(year) else 365 for year in range(1390, y))
+    offset = (mon - 1) * 31 if mon <= 6 else 186 + (mon - 7) * 30
+    return previous + offset + day - 1
+
+
+def sale_distribution_lag(sale_date: object, distribution_date: object) -> int | None:
+    sale = jalali_day_number(sale_date)
+    distribution = jalali_day_number(distribution_date)
+    return None if sale is None or distribution is None else sale - distribution
+
+
+def sale_date_preference(lag: int | None) -> int:
+    """Priority 0: same/up to 2 after, 1: 1–2 before, 2: 3–7 after."""
+    if lag is None:
+        return 4
+    if 0 <= lag <= 2:
+        return 0
+    if -2 <= lag < 0:
+        return 1
+    if 3 <= lag <= 7:
+        return 2
+    return 3
+
 def _check_value(value: object) -> str:
     if value is True or value == "pass":
         return "pass"
@@ -78,16 +121,30 @@ def prepare(snapshot: dict, strict_seven: bool = False) -> tuple[dict, list[dict
         if qty > min(tables["stock"][s]["remaining"],
                      tables["imed"][d]["qty"], tables["receipt"][r]["original_qty"]):
             continue
+        distribution_date = (tables["imed"][d].get("distribution_date")
+                             or tables["imed"][d].get("issue_date"))
+        lag = sale_distribution_lag(sale.get("invoice_date"), distribution_date)
+        # Hard rule: sales more than TWO days before IMED distribution
+        # cannot be selected, even if the quantities are all identical.
+        if lag is not None and lag < -2:
+            continue
         checks = {name: _check_value((raw.get("checks") or {}).get(name))
                   for name in SEVEN_CHECKS}
-        # No known IMED error may enter even the preview graph.
-        if "fail" in checks.values() or (strict_seven and "unknown" in checks.values()):
+        pending_date = [] if lag is not None else ["sale_distribution_date_unverified"]
+        # Unknown dates may be displayed in a tentative preview, never in
+        # strict-seven XML-ready output.
+        if "fail" in checks.values() or (strict_seven and
+           ("unknown" in checks.values() or pending_date)):
             continue
         entry = {
             "stock_id": s, "imed_id": d, "receipt_id": r, "sale_id": a,
-            "qty": qty, "score": int(max(-1000, min(1000, raw.get("score", 0)))),
+            "qty": qty, "score": int(max(-1000, min(1000, raw.get("score", 0)))) +
+                    (30 if sale_date_preference(lag) == 0 else
+                     20 if sale_date_preference(lag) == 1 else
+                     10 if sale_date_preference(lag) == 2 else 0),
+            "date_lag_days": lag,
             "checks": checks, "pending_checks": [k for k, v in checks.items()
-                                                   if v != "pass"],
+                                                   if v != "pass"] + pending_date,
         }
         prior = candidates.get(keys)
         if prior is None or (len(entry["pending_checks"]), -entry["score"]) < (
