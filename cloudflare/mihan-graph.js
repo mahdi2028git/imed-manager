@@ -743,6 +743,78 @@ function addProblemChildren(part){
 // One global, four-layer directed acyclic graph (DAG), not a forest of
 // stock-prefixed duplicates. Stable source identifiers are the only keys.
 // Matching is a read-only proposal; a green path never means IMED approval.
+
+// Fallback strategy: if one sale line cannot close an IMED/Sepidar quantity,
+// use the exact or best lower-bound SUM of distinct REAL Sepidar invoice rows.
+// Links must originate in the inventory's actual IMED/receipt candidate graph;
+// no missing sale, receipt quantity, receiver or date is manufactured.
+function compositeSalesFallback(report,stock,sourceNodes,sourceLinks){
+  const sid=String(stock._id),stockQty=Number(stock.remaining),result=[];
+  const qty=n=>Number.isSafeInteger(Number(n))&&Number(n)>0?Number(n):null;
+  if(!qty(stockQty))return result;
+  const docs=new Map((report.inbound_documents||[]).map(d=>[String(d._id),d]));
+  const imed=(report.inbound_by_stock?.[sid]||[])
+    .map(x=>({link:x,doc:docs.get(String(x.inbound_line_id))}))
+    .filter(x=>x.doc?.approved===true&&qty(x.doc.qty)&&
+      qty(x.doc.qty)<=stockQty&&String(x.doc.irc||'')===String(stock.irc||''));
+  const byReceipt=new Map();
+  for(const row of report.allocation||[]){
+    if(String(row.stock_id)!==sid||!qty(row.qty)||!row.sale_line_id)continue;
+    const rid=String(row.receipt_id||'');
+    const original=report.receipt_original_qty?.[rid];
+    if(!rid||original?.source!=='STORE'||!qty(original.original_qty))continue;
+    if(qty(row.product_code)&&qty(stock.product_code)&&
+       String(row.product_code)!==String(stock.product_code))continue;
+    const saleNode='sale:'+String(row.sale_line_id);
+    if(!sourceNodes.has(saleNode))continue;
+    const receiver=ReceiverReferenceSpecification.evaluate(report,row.receiver_code);
+    if(receiver.state!=='verified')continue;
+    if(!byReceipt.has(rid))byReceipt.set(rid,[]);
+    byReceipt.get(rid).push(row);
+  }
+  for(const {doc} of imed){
+    for(const [rid,sales]of byReceipt){
+      const documentNode='imed:'+String(doc._id),receiptNode='receipt:'+rid;
+      const isConnected=sourceNodes.has(documentNode)&&sourceNodes.has(receiptNode)&&
+        sourceLinks.has('stock:'+sid+'\u0001'+documentNode)&&
+        sourceLinks.has(documentNode+'\u0001'+receiptNode);
+      if(!isConnected)continue;
+      const receiptQty=qty(report.receipt_original_qty?.[rid]?.original_qty);
+      const target=Math.min(stockQty,qty(doc.qty),receiptQty);
+      const date=doc.distribution_date||doc.issue_date||null;
+      const validSales=sales.filter(row=>{
+        const lag=saleDistributionLag(row.invoice_date,date);
+        return lag!==null&&SaleDateSpecification.admissible(lag)&&
+          sourceLinks.has(receiptNode+'\u0001'+'sale:'+String(row.sale_line_id));
+      });
+      if(!validSales.length)continue;
+      const pick=chooseSaleInvoices(validSales,target,date);
+      if(!(pick.total>0))continue;
+      // Preserve ALL chosen invoice rows of the subset (never split quantities).
+      // A receipt may later be shared across stocks, but the global capacity and
+      // used-sale ledger settle that conflict once per source identifier.
+      const sourceDate=date;
+      for(const row of pick.chosen){
+        const lag=saleDistributionLag(row.invoice_date,sourceDate);
+        const receiver=ReceiverReferenceSpecification.evaluate(report,row.receiver_code);
+        result.push({
+          stock_id:sid,root:'stock:'+sid,imed:documentNode,receipt:receiptNode,
+          sale:'sale:'+String(row.sale_line_id),qty:Number(row.qty),
+          dateLag:lag,dateReview:SaleDateSpecification.state(lag),
+          receiverState:receiver.state,receiverLabel:receiver.label,
+          receiverName:receiver.name||null,
+          perfect:false,originalClass:'alternative',docs:imed.length,
+          fallbackSum:true,invoicesInSubset:pick.chosen.length,
+          receiptTarget:target,receiptCovered:pick.total,
+          exactReceiptSubset:pick.complete,
+          source_verified:true
+        });
+      }
+    }
+  }
+  return result;
+}
+
 function buildAllStockGraph(data,stocks){
   const out={elements:[],details:{},roots:[],stockCount:0,problems:0,categories:{},
     saleNodes:0,sharedNodes:0,duplicateReferences:0,conflicts:0,selectedSales:0,
@@ -892,6 +964,19 @@ function buildAllStockGraph(data,stocks){
     for(const [category,n] of Object.entries(audit.categories))
       out.categories[category]=(out.categories[category]||0)+n;
   }
+  // Composite fallback is performed after local one-to-one matching has
+  // produced its exact candidates. Do not duplicate the same full path.
+  const primary=new Set(claims.map(c=>[c.stock_id,c.imed,c.receipt,c.sale].join('|')));
+  let compositeCandidates=0;
+  for(const stock of ordered){
+    for(const c of compositeSalesFallback(data,stock,nodes,links)){
+      const key=[c.stock_id,c.imed,c.receipt,c.sale].join('|');
+      if(primary.has(key))continue;
+      primary.add(key);
+      claims.push(c);compositeCandidates++;
+    }
+  }
+  out.compositeCandidates=compositeCandidates;
   // Resolve cross-stock collisions before assigning any green edge.
   // A provisional greedy allocation is NOT represented as a globally
   // certified CP-SAT optimum; the separate solver may later supersede it.
@@ -902,9 +987,11 @@ function buildAllStockGraph(data,stocks){
     return cap!==null&&Number.isFinite(cap)&&used(id)+n<=cap;
   };
   claims.sort((a,b)=>Number(b.perfect)-Number(a.perfect)||
+    Number(b.exactReceiptSubset)-Number(a.exactReceiptSubset)||
     Number(b.docs===1)-Number(a.docs===1)||
     Number(b.receiverState==='verified')-Number(a.receiverState==='verified')||
     SaleDateSpecification.grade(a.dateLag)-SaleDateSpecification.grade(b.dateLag)||
+    Number((a.invoicesInSubset||1)>1)-Number((b.invoicesInSubset||1)>1)||
     b.qty-a.qty||a.stock_id.localeCompare(b.stock_id)||
     a.sale.localeCompare(b.sale));
   for(const c of claims){
@@ -950,7 +1037,7 @@ function buildAllStockGraph(data,stocks){
   };
   for(const c of chosenClaims){
     const info=stateForStock.get(c.root);
-    const cls=info?.full?'perfect':info?.balanced?'best':c.originalClass==='equal-parent'?'equal-parent':'best';
+    const cls=info?.full?'perfect':info?.balanced?'best':'equal-parent';
     green(c.root,c.imed,cls);green(c.imed,c.receipt,cls);
     // Only a receiver code confirmed ACTIVE and eligible in the official
     // reference can make this selected sales node green. Missing or unchecked
