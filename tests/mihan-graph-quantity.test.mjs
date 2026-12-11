@@ -96,8 +96,8 @@ test('one IMED document maps to TWO Sepidar receipts and FOUR sale invoices',()=
  assert.equal(Object.fromEntries(g.details['inbound:0'].fields)['تعداد رسیدهای سپیدار منتخب'],2);
  assert.equal(Object.fromEntries(g.details.stock.fields)['مانده بعد از جمع فاکتورهای منتخب'],0);
  assert.equal(g.elements.filter(e=>e.group==='nodes'&&e.data.kind==='sale'&&e.classes==='perfect').length,4);
- assert.ok(g.elements.find(e=>e.group==='nodes'&&e.data.id==='receipt:receipt_0').data.label.includes('تعداد دریافتی: 60'));
- assert.ok(g.elements.find(e=>e.group==='nodes'&&e.data.id==='receipt:receipt_1').data.label.includes('تعداد دریافتی: 40'));
+ assert.ok(g.elements.find(e=>e.group==='nodes'&&e.data.id==='receipt:receipt_0').data.label.includes('مقدار اصلی (دریافتی): 60'));
+ assert.ok(g.elements.find(e=>e.group==='nodes'&&e.data.id==='receipt:receipt_1').data.label.includes('مقدار اصلی (دریافتی): 40'));
 });
 test('two Sepidar receipts and four sales may reconcile below remaining stock',()=>{
  const r=multiReceiptFixture(100,60,[[35,[20,15]],[25,[10,15]]]);
@@ -142,3 +142,25 @@ test('a new report has independent indexed allocations',()=>{
  assert.equal(getSalesIndex(b).quantityByStock.get('stock1'),60)
  assert.notEqual(getSalesIndex(a),getSalesIndex(b))
 })
+
+test('source original receipt quantity overrides stale historic receipt quantity',()=>{
+ const r=fixture(100,100,20,100);
+ r.receipt_original_qty={rec1:{original_qty:100,source:'STORE',document_no:'100',source_file:'404_STORE.xls'}};
+ const g=graph(r);
+ assert.equal(g.summary.perfectRoutes,1);
+ assert.ok(g.elements.find(e=>e.data?.id==='receipt:rec1').data.label.includes('مقدار اصلی (دریافتی): 100'));
+ assert.equal(Object.fromEntries(g.details['receipt:rec1'].fields)['منبع مقدار اصلی'],'سپیدار · مقدار اصلی');
+});
+test('one IMED distribution can be filled by two original Sepidar received quantities',()=>{
+ const r=multiReceiptFixture(100,100,[[60,[20,40]],[40,[15,25]]]);
+ r.allocation=r.allocation.map(x=>({...x,receipt_qty:null}));
+ r.receipt_original_qty={receipt_0:{source:'STORE',original_qty:60},receipt_1:{source:'STORE',original_qty:40}};
+ const g=graph(r);
+ assert.equal(g.summary.perfectRoutes,4);
+ assert.equal(Object.fromEntries(g.details['inbound:0'].fields)['جمع تعداد رسیدهای سپیدار این سند'],100);
+});
+test('missing quantity never becomes a false complete green route',()=>{
+ const r=fixture(100,100,null,100),g=graph(r);
+ assert.equal(g.summary.perfectRoutes,0);
+ assert.ok(g.elements.find(e=>e.data?.id==='receipt:rec1').data.label.includes('مقدار اصلی (دریافتی): نامشخص'));
+});
