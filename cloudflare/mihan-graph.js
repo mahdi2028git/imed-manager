@@ -82,8 +82,21 @@ function selectInboundByStock(report){
     group.set(receiptKey,{receipt:n,sales:[...(prev?.sales||[]),row]});
   }
   for(const [key,groups] of saleGroups){
-    perfectQtyByStock.set(key,new Set([...groups.values()]
-      .filter(g=>chooseSaleInvoices(g.sales,g.receipt).complete).map(g=>g.receipt)));
+    const cap=Number(stockLookup.get(key)?.remaining||0);
+    const exactReceipts=[...groups.values()].filter(g=>chooseSaleInvoices(g.sales,g.receipt).complete);
+    // A single IMED distribution can map to several Sepidar inbound receipts;
+    // each receipt in turn may contain multiple sales invoices.
+    let totals=new Set([0]);
+    for(const receipt of exactReceipts){
+      const next=new Set(totals);
+      for(const n of totals){
+        const total=n+receipt.receipt;
+        if(total>0&&total<=cap)next.add(total);
+      }
+      totals=next;
+    }
+    totals.delete(0);
+    perfectQtyByStock.set(key,totals);
   }
   function options(stock){
     const max=Number(stock.remaining),unique=new Map();
@@ -210,10 +223,12 @@ function buildMihanGraph(report, stock, collapsed) {
      ['تأمین‌کننده',stock.issuer],['تاریخ ورود',stock.entry_date],
      ['مانده فعلی',remaining],['تعداد سند آیمد منتخب',distributionTotal],
      ['تعداد اسناد منتخب',selected.length],['تعداد سندهای نامزد',links.size],
-     ['جمع فروش‌های پیشنهادی',salesTotal],['مبنای انتخاب','توزیع آیمد ≤ مانده انبار؛ رسید سپیدار ترجیحاً = توزیع آیمد؛ مجموع فروش ≤ مانده'],
+     ['جمع فروش‌های پیشنهادی',salesTotal],['مبنای انتخاب',
+       'اولویت اول: مانده = توزیع آیمد = مجموع رسید(های) سپیدار = مجموع فروش(های) واقعی؛ سپس مسیرهای کوچکتر با برابری مجموع‌ها'],
      ['راهنمای رنگ سبز','مسیر دارای بهترین اتصال پیشنهادی چهار سطح؛ تأیید نهایی آیمد نیست']]);
   if(closed.has('stock'))return {elements,details,summary:{bestRoutes:0,alternatives:0,distributionTotal}};
-  const docIndex=new Map(),usedByDoc=new Map(),receiptGroups=new Map(),structural=new Set();
+  const docIndex=new Map(),usedByDoc=new Map(),usedReceiptByDoc=new Map(),
+    receiptGroups=new Map(),structural=new Set(),takenSaleSourceIds=new Set();
   for(let i=0;i<docs.length;i++){
     const doc=docs[i],full=doc.full||{},number=qty(doc.qty??full.qty);
     const valid=number!==null&&number>0&&number<=remaining&&full.approved!==false;
@@ -281,22 +296,27 @@ function buildMihanGraph(report, stock, collapsed) {
     const sales=salesByReceipt.get(key)||[],
       allSalesTotal=sales.reduce((n,s)=>n+(Number(s.qty)||0),0),
       receiptCount=qty(receipt.receipt_qty??receipt.quantity??receipt.reserved_initial);
+    const newSales=sales.filter(x=>{
+      const id=x.sale_line_id??x.source_line_id??x._id;
+      return id===null||id===undefined||!takenSaleSourceIds.has(String(id));
+    });
     const candidates=docs.map((doc,i)=>{
       const rank=scoreReceipt(receipt,doc);
       const number=qty(doc.qty??doc.full?.qty);
-      const free=number===null?null:number-(usedByDoc.get(i)||0);
+      // Reserve original receipt quantity, not only sales, to prevent several
+      // receipts from oversubscribing the one underlying IMED document.
+      const free=number===null?null:number-(usedReceiptByDoc.get(i)||0);
       const target=free===null||receiptCount===null?0:Math.min(
         free,receiptCount,remaining-usedStockSales);
-      const subset=chooseSaleInvoices(sales,target);
+      const subset=chooseSaleInvoices(newSales,target);
       const exactReceipt=number!==null&&receiptCount!==null&&number===receiptCount;
       const fourEqual=exactReceipt&&number===remaining&&subset.complete;
       const tripleEqual=exactReceipt&&subset.complete;
       return {i,score:rank.score,criteria:rank.criteria,subset,
         allowed:doc.inbound_line_id!=='unresolved'&&number!==null&&number>0&&number<=remaining&&
           doc.full?.approved!==false&&receiptCount!==null&&receiptCount>0&&receiptCount<=remaining,
-        capacity:free!==null&&free>0&&subset.total>0&&
-          subset.total<=free&&subset.total<=receiptCount&&
-          usedStockSales+subset.total<=remaining,
+        capacity:free!==null&&free>=receiptCount&&subset.total>0&&
+          subset.total<=receiptCount&&usedStockSales+subset.total<=remaining,
         fourEqual,tripleEqual,exact:subset.complete,
         selected:selectedIds.has(doc.inbound_line_id)};
     }).sort((a,b)=>Number(b.selected&&b.allowed&&b.capacity&&b.fourEqual)-
@@ -317,6 +337,11 @@ function buildMihanGraph(report, stock, collapsed) {
     const matched=!!winner&&hasRealSale;
     if(winner){
       usedByDoc.set(idx,(usedByDoc.get(idx)||0)+count);
+      usedReceiptByDoc.set(idx,(usedReceiptByDoc.get(idx)||0)+receiptCount);
+      for(const sale of chosenSales){
+        const id=sale.sale_line_id??sale.source_line_id??sale._id;
+        if(id!==null&&id!==undefined)takenSaleSourceIds.add(String(id));
+      }
       usedStockSales+=count;
       selectedSalesTotal+=count;
     }
@@ -386,7 +411,9 @@ function buildMihanGraph(report, stock, collapsed) {
     const node='inbound:'+i,doc=docs[i],
       distribution=qty(doc.qty??doc.full?.qty),
       assigned=usedByDoc.get(i)||0,delta=distribution===null?null:distribution-assigned;
-    details[node].fields.push(['مجموع فروش/تخصیص زیرشاخه',assigned],
+    details[node].fields.push(['جمع تعداد رسیدهای سپیدار این سند',usedReceiptByDoc.get(i)||0],
+      ['تعداد رسیدهای سپیدار منتخب',receiptGroups.get(i)?.length||0],
+      ['مجموع فروش/تخصیص زیرشاخه',assigned],
       ['اختلاف تعداد سند توزیع با فروش',delta===null?'نامشخص':delta],
       ['کنترل ظرفیت سند',distribution!==null&&distribution>0&&distribution<=remaining&&assigned<=distribution?
         'مجاز':'بیش از سقف یا نامشخص'],
@@ -400,8 +427,8 @@ function buildMihanGraph(report, stock, collapsed) {
       distribution>0&&distribution<=remaining&&assigned===distribution&&
       fullReceipts===distribution&&matchedReceipts.every(x=>x.receiptQty>0&&x.receiptQty<=remaining);
     if(balanced){
-      const perfect=distribution===remaining&&matchedReceipts.length===1&&
-        matchedReceipts[0].receiptQty===remaining&&assigned===remaining;
+      const perfect=distribution===remaining&&matchedReceipts.length>0&&
+        fullReceipts===remaining&&assigned===remaining;
       const choice=perfect?'perfect':'best';
       if(perfect){
         perfectRoutes+=matchedReceipts.reduce((n,x)=>n+x.saleCount,0);
