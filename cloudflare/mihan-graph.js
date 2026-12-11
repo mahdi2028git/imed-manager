@@ -100,7 +100,7 @@ function getSalesIndex(report){
 // Select as many REAL Sepidar sale lines as can fit an IMED/receipt target.
 // An exact subset (including several different invoices) wins. Never invent
 // quantities, split a source line without evidence, or reuse its source row.
-function chooseSaleInvoices(rows,target){
+function chooseSaleInvoices(rows,target,distributionDate=null){
   const max=Number(target);
   if(!Number.isSafeInteger(max)||max<=0)return {chosen:[],total:0,remaining:max,unselected:rows||[],duplicateCount:0,complete:false};
   const seen=new Set(),items=[],invalid=[];
@@ -116,8 +116,14 @@ function chooseSaleInvoices(rows,target){
     }
     items.push(row);
   }
-  items.sort((a,b)=>String(a.invoice_date||'').localeCompare(String(b.invoice_date||''))||
-    String(a.invoice_no||'').localeCompare(String(b.invoice_no||'')));
+  items.sort((a,b)=>{
+    const lagA=saleDistributionLag(a.invoice_date,distributionDate),
+      lagB=saleDistributionLag(b.invoice_date,distributionDate);
+    return (distributionDate!==null?
+      SaleDateSpecification.grade(lagA)-SaleDateSpecification.grade(lagB):0)||
+      String(a.invoice_date||'').localeCompare(String(b.invoice_date||''))||
+      String(a.invoice_no||'').localeCompare(String(b.invoice_no||''));
+  });
   const entire=items.reduce((n,x)=>n+x.qty,0);
   if(entire<=max)return {chosen:items,total:entire,remaining:max-entire,unselected:invalid,
     duplicateCount,complete:entire===max,limited:false};
