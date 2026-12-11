@@ -14,9 +14,20 @@ test('tree keeps shared links while displaying each local node once',()=>{
  const v=a.stockTreeStructure([n('r1'),n('r2'),n('s'),e('r1','s','best'),e('r2','s','alternative')])
  assert.equal(v.nodes.length,3);assert.equal(v.primary.get('s').data.source,'r1');assert.equal(v.cross.get('r2')[0].data.target,'s')
 })
-test('default uses independent cards, not the heavyweight canvas',()=>{
- assert.match(source,/function render\(\)\{if\(overview\)renderStockCards\(\);else renderReadableStock\(\);\}/)
+test('default uses independent graphical trees, not the heavyweight canvas',()=>{
+ assert.match(source,/function render\(\)\{if\(overview\)renderStockDiagrams\(\);else renderSingleStockDiagram\(\);\}/)
  assert.match(source,/repeat\(5,minmax\(0,1fr\)\)/)
- assert.match(source,/const pageSize=50/)
+ assert.match(source,/const size=20/)
  assert.match(source,/const full=buildAllStockGraph\(base,/)
+})
+
+test('diagram root uses real item name and positive inventory balance',()=>{
+ const a=new Function('return '+source.replace(end,'return {stockDiagramLayout,stockDiagramNodeText};})();'))()
+ const s={item_name:'کالای الف',inventory_code:'1000',remaining:123},n={data:{id:'stock',kind:'stock'}};
+ const root=a.stockDiagramNodeText(n,{},s);
+ assert.equal(root.name,s.item_name);assert.equal(root.qty,123);
+ const nodes=[n,{data:{id:'inbound:0'}},{data:{id:'receipt:0'}},{data:{id:'sale:0'}}],edges=nodes.slice(1).map((x,i)=>({data:{source:nodes[i].data.id,target:x.data.id},classes:'best'}))
+ const p=a.stockDiagramLayout(nodes,edges);assert.equal(p.positions.size,4)
+ assert.equal(p.positions.get('stock').y<p.positions.get('sale:0').y,true)
+ assert.match(source,/Number\(s.remaining\)>0/)
 })
