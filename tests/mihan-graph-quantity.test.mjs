@@ -4,8 +4,8 @@ import {readFileSync} from 'node:fs';
 const source=readFileSync(new URL('../cloudflare/mihan-graph.js',import.meta.url),'utf8');
 const start=source.indexOf('const inboundPlanCache='),stop=source.indexOf('function buildOverviewGraph(',start);
 assert.ok(start>=0&&stop>start,'matching engine exists');
-const {selectInboundByStock,buildMihanGraph}=new Function(source.slice(start,stop)+
-'\nreturn {selectInboundByStock,buildMihanGraph};')();
+const {selectInboundByStock,buildMihanGraph,getSalesIndex}=new Function(source.slice(start,stop)+
+'\nreturn {selectInboundByStock,buildMihanGraph,getSalesIndex};')();
 function fixture(remaining,distributed,receiptQty,sold){
  const stock={_id:'stock1',inventory_code:'123456',remaining,item_name:'کالای آزمایشی',
   irc:'1234567890123456',issuer:'تأمین کننده'};
@@ -96,8 +96,8 @@ test('one IMED document maps to TWO Sepidar receipts and FOUR sale invoices',()=
  assert.equal(Object.fromEntries(g.details['inbound:0'].fields)['تعداد رسیدهای سپیدار منتخب'],2);
  assert.equal(Object.fromEntries(g.details.stock.fields)['مانده بعد از جمع فاکتورهای منتخب'],0);
  assert.equal(g.elements.filter(e=>e.group==='nodes'&&e.data.kind==='sale'&&e.classes==='perfect').length,4);
- assert.ok(g.elements.find(e=>e.group==='nodes'&&e.data.id==='receipt:receipt_0').data.label.includes('تعداد دریافتی: 60'));
- assert.ok(g.elements.find(e=>e.group==='nodes'&&e.data.id==='receipt:receipt_1').data.label.includes('تعداد دریافتی: 40'));
+ assert.ok(g.elements.find(e=>e.group==='nodes'&&e.data.id==='receipt:receipt_0').data.label.includes('مقدار اصلی (دریافتی): 60'));
+ assert.ok(g.elements.find(e=>e.group==='nodes'&&e.data.id==='receipt:receipt_1').data.label.includes('مقدار اصلی (دریافتی): 40'));
 });
 test('two Sepidar receipts and four sales may reconcile below remaining stock',()=>{
  const r=multiReceiptFixture(100,60,[[35,[20,15]],[25,[10,15]]]);
@@ -126,4 +126,41 @@ test('same Sepidar sale source row across receipts cannot count twice',()=>{
  const g=graph(r);
  assert.equal(g.summary.perfectRoutes,0);
  assert.equal(Object.fromEntries(g.details.stock.fields)['مانده بعد از جمع فاکتورهای منتخب'],25);
+});
+
+test('one report indexes sales once and keeps source invoice order',()=>{
+ const r=fixture(100,100,100,100)
+ r.allocation.push({...r.allocation[0],sale_line_id:'other',invoice_no:'1405_501',qty:1})
+ const a=getSalesIndex(r)
+ assert.equal(a,getSalesIndex(r))
+ assert.deepEqual(a.byStock.get('stock1').map(x=>x.invoice_no),['1405_500','1405_501'])
+ assert.equal(a.quantityByStock.get('stock1'),101)
+})
+test('a new report has independent indexed allocations',()=>{
+ const a=fixture(100,100,100,100),b=fixture(100,100,100,60)
+ assert.equal(getSalesIndex(a).quantityByStock.get('stock1'),100)
+ assert.equal(getSalesIndex(b).quantityByStock.get('stock1'),60)
+ assert.notEqual(getSalesIndex(a),getSalesIndex(b))
+})
+
+test('source original receipt quantity overrides stale historic receipt quantity',()=>{
+ const r=fixture(100,100,20,100);
+ r.receipt_original_qty={rec1:{original_qty:100,source:'STORE',document_no:'100',source_file:'404_STORE.xls'}};
+ const g=graph(r);
+ assert.equal(g.summary.perfectRoutes,1);
+ assert.ok(g.elements.find(e=>e.data?.id==='receipt:rec1').data.label.includes('مقدار اصلی (دریافتی): 100'));
+ assert.equal(Object.fromEntries(g.details['receipt:rec1'].fields)['منبع مقدار اصلی'],'سپیدار · مقدار اصلی');
+});
+test('one IMED distribution can be filled by two original Sepidar received quantities',()=>{
+ const r=multiReceiptFixture(100,100,[[60,[20,40]],[40,[15,25]]]);
+ r.allocation=r.allocation.map(x=>({...x,receipt_qty:null}));
+ r.receipt_original_qty={receipt_0:{source:'STORE',original_qty:60},receipt_1:{source:'STORE',original_qty:40}};
+ const g=graph(r);
+ assert.equal(g.summary.perfectRoutes,4);
+ assert.equal(Object.fromEntries(g.details['inbound:0'].fields)['جمع تعداد رسیدهای سپیدار این سند'],100);
+});
+test('missing quantity never becomes a false complete green route',()=>{
+ const r=fixture(100,100,null,100),g=graph(r);
+ assert.equal(g.summary.perfectRoutes,0);
+ assert.ok(g.elements.find(e=>e.data?.id==='receipt:rec1').data.label.includes('مقدار اصلی (دریافتی): نامشخص'));
 });
