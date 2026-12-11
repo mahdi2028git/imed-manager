@@ -720,7 +720,7 @@ function renderOverview(){
       if(!visible(p,left,top,right,bottom))continue;
       const issue=d.kind==='issue',warn=issue||Number(d.issueCount||0)>0,best=e.classes==='best'||e.classes==='perfect',
         perfect=e.classes==='perfect',alternate=e.classes==='alternative';
-      const width=issue?155:185,height=issue?54:74;
+      const width=issue?155:d.kind==='receipt'?200:185,height=issue?54:d.kind==='receipt'?94:74;
       ctx.fillStyle=issue?'#b91c1c':perfect?'#bbf7d0':best?'#dcfce7':warn?'#fee2e2':alternate?'#f0f2f6':(colors[d.kind]||'#e1edff');
       ctx.fillRect(p.x-width/2,p.y-height/2,width,height);
       if(showBorders){
@@ -743,7 +743,7 @@ function renderOverview(){
     const wx=(x-view.x)/view.scale,wy=(y-view.y)/view.scale;
     for(let i=nodes.length-1;i>=0;i--){
       const d=nodes[i].data,p=pos(d.id);
-      if(p&&Math.abs(wx-p.x)<=94&&Math.abs(wy-p.y)<=39)return d.id;
+      if(p&&Math.abs(wx-p.x)<=(d.kind==='receipt'?102:94)&&Math.abs(wy-p.y)<=(d.kind==='receipt'?48:39))return d.id;
     }
     return null;
   };
