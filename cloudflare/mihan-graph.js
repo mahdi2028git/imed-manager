@@ -21,6 +21,7 @@ function jalaliDayNumber(value){
   for(let year=1390;year<y;year++)serial+=leap(year)?366:365;
   return serial+(m<=6?(m-1)*31:186+(m-7)*30)+d-1;
 }
+function invoiceDateLabel(value){const s=String(value??'').trim();return 'تاریخ: '+(s||'نامشخص');}
 function saleDistributionLag(saleDate,distributionDate){
  const sale=jalaliDayNumber(saleDate),distribution=jalaliDayNumber(distributionDate);
  return sale===null||distribution===null?null:sale-distribution;
@@ -721,7 +722,7 @@ function buildMihanGraph(report, stock, collapsed) {
             [['وضعیت','فاکتور فروش واقعی برای این رسید تخصیص داده نشده']],receiptId,'alternative');
         else for(let j=0;j<sales.length;j++){
           const sale=sales[j],isChosen=!!winner&&chosenSet.has(sale);
-          add('sale:'+key+':'+j,'فاکتور فروش\n'+fmt(sale.invoice_no)+
+          add('sale:'+key+':'+j,'فاکتور فروش\n'+fmt(sale.invoice_no)+'\n'+invoiceDateLabel(sale.invoice_date)+
             '\nتعداد '+fmt(sale.qty),'sale',
             [['شماره فاکتور',sale.invoice_no],['تاریخ فروش',sale.invoice_date],
              ['خریدار',sale.customer],['کد گیرنده',sale.receiver_code],
@@ -814,8 +815,8 @@ function buildMihanGraph(report, stock, collapsed) {
     add(receipt,'رسید سپیدار نامشخص','review',
       [['وضعیت','فاکتور فروش وجود دارد ولی شناسه رسید ندارد']],parent,'alternative');
     unlinked.forEach((sale,j)=>add('sale:unresolved:'+j,
-      'فاکتور '+fmt(sale.invoice_no)+'\nتعداد '+fmt(sale.qty),'sale',
-      [['شماره فاکتور',sale.invoice_no],['تعداد تخصیص',sale.qty],
+      'فاکتور '+fmt(sale.invoice_no)+'\n'+invoiceDateLabel(sale.invoice_date)+'\nتعداد '+fmt(sale.qty),'sale',
+      [['شماره فاکتور',sale.invoice_no],['تاریخ فروش',sale.invoice_date],['تعداد تخصیص',sale.qty],
        ['نام خریدار',sale.customer],['کد گیرنده',sale.receiver_code]],receipt,'alternative'));
   }
   const stockNode=elements.find(e=>e.group==='nodes'&&e.data.id==='stock');
@@ -1292,7 +1293,7 @@ function buildAllStockGraph(data,stocks){
       node.data.label='رسید سپیدار '+String(reference)+'\nمقدار اصلی '+fa(original)+
         '\nتخصیص '+fa(spent)+'\nمانده '+fa(node.data.residualQty);
     }else if(node.data.kind==='sale'){
-      node.data.label='فروش '+String(reference)+'\nتعداد '+fa(original)+
+      node.data.label='فروش '+String(reference)+'\n'+invoiceDateLabel(field(meta.fields,'تاریخ فروش'))+'\nتعداد '+fa(original)+
         '\nتخصیص '+fa(spent)+'\nمانده '+fa(node.data.residualQty);
     }
     if(node.data.kind==='sale'){
@@ -1309,7 +1310,7 @@ function buildAllStockGraph(data,stocks){
         // Keep both warnings below.
         meta.fields.push(['وضعیت تخصیص','فقط نامزد بررسی؛ از موجودی کسر نشده']);
       }
-      node.data.label='فروش '+String(reference)+'\nتعداد '+fa(original)+'\n'+(rc.state!=='verified'?'کد گیرنده مشکل دارد':'تخصیص '+fa(spent))+'\n'+supply.label;
+      node.data.label='فروش '+String(reference)+'\n'+invoiceDateLabel(field(meta.fields,'تاریخ فروش'))+'\nتعداد '+fa(original)+'\n'+(rc.state!=='verified'?'کد گیرنده مشکل دارد':'تخصیص '+fa(spent))+'\n'+supply.label;
     }
     meta.label=node.data.label;
   }
@@ -1666,7 +1667,7 @@ function renderOverview(){
         best=e.classes==='best'||e.classes==='perfect'||e.classes==='equal-parent',
         perfect=e.classes==='perfect',alternate=e.classes==='alternative';
       const rootStock=d.kind==='stock'||d.kind==='stockzero';
-      const width=issue?155:d.kind==='receipt'?200:185,height=issue?54:d.kind==='receipt'?94:74;
+      const width=issue?155:d.kind==='receipt'?200:185,height=issue?54:(d.kind==='receipt'||d.kind==='sale')?94:74;
       // A virtual inventory node is ALWAYS the blue starting point.
       // Its selected green route remains green; stock issues keep red outlines.
       ctx.fillStyle=rootStock?'#bfdbfe':issue?'#b91c1c':warn?'#fee2e2':pending?'#fef3c7':perfect?'#bbf7d0':best?'#dcfce7':alternate?'#f0f2f6':(colors[d.kind]||'#e1edff');
@@ -1677,7 +1678,7 @@ function renderOverview(){
         ctx.strokeRect(p.x-width/2,p.y-height/2,width,height);
       }
       if(showLabels){
-        const rows=String(d.label||'').split('\n').slice(0,4);
+        const rows=String(d.label||'').split('\n').slice(0,d.kind==='sale'?5:4);
         ctx.fillStyle=issue?'white':warn&&!best?'#7f1d1d':'#18344e';
         ctx.font='13px Tahoma,Arial,sans-serif';
         ctx.textAlign='center';ctx.textBaseline='middle';
@@ -1691,7 +1692,7 @@ function renderOverview(){
     const wx=(x-view.x)/view.scale,wy=(y-view.y)/view.scale;
     for(let i=nodes.length-1;i>=0;i--){
       const d=nodes[i].data,p=pos(d.id);
-      if(p&&Math.abs(wx-p.x)<=(d.kind==='receipt'?102:94)&&Math.abs(wy-p.y)<=(d.kind==='receipt'?48:39))return d.id;
+      if(p&&Math.abs(wx-p.x)<=(d.kind==='receipt'?102:94)&&Math.abs(wy-p.y)<=((d.kind==='receipt'||d.kind==='sale')?48:39))return d.id;
     }
     return null;
   };
@@ -1886,7 +1887,7 @@ cy=window.cytoscape({container:E('graphCanvas'),elements:graphData.elements,layo
 {selector:'node[kind = "review"]',style:{'background-color':'#fef3c7','border-color':'#b45309','width':188,'height':78}},
 {selector:'node[kind = "inbound"]',style:{'background-color':'#ccfbf1','border-color':'#0f766e'}},
 {selector:'node[kind = "receipt"]',style:{'background-color':'#fef3c7','border-color':'#d97706','height':99,'width':196,'text-max-width':188}},
-{selector:'node[kind = "sale"]',style:{'background-color':'#e0f2fe','border-color':'#0284c7'}},
+{selector:'node[kind = "sale"]',style:{'background-color':'#e0f2fe','border-color':'#0284c7','height':100}},
 {selector:'node.equal-parent',style:{'background-color':'#dcfce7','border-color':'#16a34a','border-width':3,'color':'#14532d'}},
 {selector:'edge.equal-parent',style:{'line-style':'solid','line-color':'#16a34a','target-arrow-color':'#16a34a','width':3}},
 {selector:'node:selected',style:{'border-width':4,'border-color':'#0f172a'}},
