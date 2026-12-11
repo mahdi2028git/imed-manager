@@ -183,12 +183,13 @@ function layout(){
     const kids=children.get(id)||[];
     const ys=kids.map(child=>visit(child,depth+1));
     const y=ys.length?(Math.min(...ys)+Math.max(...ys))/2:110+(leaf++)*120;
-    // Four fixed, right-to-left columns: virtual stock, IMED, Sepidar receipt, Sepidar sale.
-    positions.set(id,{x:1080-290*depth,y});
+    // Root stays on the far right; every arrow travels right -> left toward its child.
+    // Exactly four business levels: stock(0), IMED(1), receipt(2), sale(3).
+    positions.set(id,{x:1100-300*Math.min(depth,3),y});
     return y;
   }
   visit('stock',0);
-  cy.layout({name:'preset',fit:false,positions:n=>positions.get(n.id())||{x:1080,y:110},animate:false}).run();
+  cy.layout({name:'preset',fit:false,positions:n=>positions.get(n.id())||{x:1100,y:110},animate:false}).run();
   const count=nodes.length;
   if(count<=18)cy.fit(undefined,35);
   else {cy.zoom(.75);cy.center(cy.getElementById('stock'));}
@@ -264,8 +265,8 @@ function renderOverview(){
 function showDetails(id){const d=graphData?.details[id];selectedNode=id||'';const p=E('graphDetails');p.replaceChildren();if(!d){p.append(el('p','برای مشاهده جزئیات روی یک گره بزنید.'));return}p.append(el('h4',d.label.replaceAll('\n',' · ')));const dl=el('dl');for(const [k,v] of d.fields){dl.append(el('dt',k),el('dd',fa(v)))}p.append(dl);const hasChild=id==='stock'||id.startsWith('inbound:')||id.startsWith('receipt:')||id.startsWith('overview:supplier:')||id==='overview:root';E('graphBranch').disabled=!hasChild;E('graphBranch').textContent=closed.has(id)?'باز کردن شاخه':'بستن شاخه'}
 function render(){if(overview){renderOverview();return;}const s=roots.find(x=>String(x._id)===selected);if(!s){if(cy){cy.destroy();cy=null}E('graphStatus').textContent='کد انباری با این فیلتر پیدا نشد.';E('graphDetails').replaceChildren();E('graphBranch').disabled=true;return}
 if(typeof window.cytoscape!=='function'){E('graphStatus').textContent='نمای گرافیکی در دسترس نیست. از نمای فهرستی استفاده کنید.';E('graphList').checked=true;E('roots').hidden=false;return}
+if(cy){cy.destroy();cy=null}
 const canvas=E('graphCanvas');canvas.style.cssText='';canvas.replaceChildren();graphData=buildMihanGraph(report,s,closed);
-if(cy)cy.destroy();
 cy=window.cytoscape({container:E('graphCanvas'),elements:graphData.elements,layout:{name:'preset'},minZoom:0.08,maxZoom:3.5,boxSelectionEnabled:false,style:[
 {selector:'node',style:{'label':'data(label)','background-color':'#f1f5f9','border-width':2,'border-color':'#94a3b8','shape':'round-rectangle','width':190,'height':82,'text-wrap':'wrap','text-max-width':184,'font-family':'Tahoma, Arial, sans-serif','font-size':13,'text-valign':'center','text-halign':'center','color':'#172c42','padding':7}},
 {selector:'node[kind = "stock"]',style:{'background-color':'#dbeafe','border-color':'#2563eb','width':188,'height':78}},
@@ -275,12 +276,12 @@ cy=window.cytoscape({container:E('graphCanvas'),elements:graphData.elements,layo
 {selector:'node[kind = "receipt"]',style:{'background-color':'#fef3c7','border-color':'#d97706'}},
 {selector:'node[kind = "sale"]',style:{'background-color':'#e0f2fe','border-color':'#0284c7'}},
 {selector:'node:selected',style:{'border-width':4,'border-color':'#0f172a'}},
-{selector:'edge',style:{'width':1.6,'curve-style':'taxi','taxi-direction':'horizontal','taxi-turn':55,'line-color':'#9aacc0','target-arrow-color':'#9aacc0','target-arrow-shape':'triangle'}},
+{selector:'edge',style:{'width':1.6,'curve-style':'taxi','taxi-direction':'horizontal','taxi-turn':45,'line-color':'#8ca7c3','target-arrow-color':'#38689e','target-arrow-shape':'triangle','arrow-scale':1.45}},
 {selector:'.candidate',style:{'line-style':'dashed'}},
 {selector:'.proposed',style:{'line-color':'#3882ab','target-arrow-color':'#3882ab'}}
 ]});
 cy.on('tap','node',evt=>{const id=evt.target.id();if(overview&&id.startsWith('overview:stock:')){const target=id.slice('overview:stock:'.length);if(roots.some(x=>String(x._id)===target)){selected=target;const chooser=E('graphStock');if(chooser)chooser.value=selected;overview=false;closed.clear();selectedNode='stock';const button=E('graphOverview');if(button)button.textContent='نمای کلی همه انبارها';render();}return;}showDetails(id)});
-layout();E('graphStatus').textContent=fa(graphData.elements.filter(x=>x.group==='nodes').length)+' گره در این درخت چهارسطحی · خط‌چین: ارتباط پیشنهادی، نه تأیید قطعی آیمد.';
+layout();E('graphStatus').textContent='مسیر از راست به چپ: انبار مجازی ← سند آیمد ← رسید ورود سپیدار ← فاکتور فروش | '+fa(graphData.elements.filter(x=>x.group==='nodes').length)+' گره؛ خط‌چین = ارتباط پیشنهادی و تأییدنشده.';
 if(!graphData.details[selectedNode])selectedNode=overview?'overview:root':'stock';showDetails(selectedNode);
 const item=cy.getElementById(selectedNode);if(item.length)item.select();
 }
