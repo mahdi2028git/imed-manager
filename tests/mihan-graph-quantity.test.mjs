@@ -4,8 +4,8 @@ import {readFileSync} from 'node:fs';
 const source=readFileSync(new URL('../cloudflare/mihan-graph.js',import.meta.url),'utf8');
 const start=source.indexOf('const inboundPlanCache='),stop=source.indexOf('function buildOverviewGraph(',start);
 assert.ok(start>=0&&stop>start,'matching engine exists');
-const {selectInboundByStock,buildMihanGraph}=new Function(source.slice(start,stop)+
-'\nreturn {selectInboundByStock,buildMihanGraph};')();
+const {selectInboundByStock,buildMihanGraph,getSalesIndex}=new Function(source.slice(start,stop)+
+'\nreturn {selectInboundByStock,buildMihanGraph,getSalesIndex};')();
 function fixture(remaining,distributed,receiptQty,sold){
  const stock={_id:'stock1',inventory_code:'123456',remaining,item_name:'کالای آزمایشی',
   irc:'1234567890123456',issuer:'تأمین کننده'};
@@ -127,3 +127,18 @@ test('same Sepidar sale source row across receipts cannot count twice',()=>{
  assert.equal(g.summary.perfectRoutes,0);
  assert.equal(Object.fromEntries(g.details.stock.fields)['مانده بعد از جمع فاکتورهای منتخب'],25);
 });
+
+test('one report indexes sales once and keeps source invoice order',()=>{
+ const r=fixture(100,100,100,100)
+ r.allocation.push({...r.allocation[0],sale_line_id:'other',invoice_no:'1405_501',qty:1})
+ const a=getSalesIndex(r)
+ assert.equal(a,getSalesIndex(r))
+ assert.deepEqual(a.byStock.get('stock1').map(x=>x.invoice_no),['1405_500','1405_501'])
+ assert.equal(a.quantityByStock.get('stock1'),101)
+})
+test('a new report has independent indexed allocations',()=>{
+ const a=fixture(100,100,100,100),b=fixture(100,100,100,60)
+ assert.equal(getSalesIndex(a).quantityByStock.get('stock1'),100)
+ assert.equal(getSalesIndex(b).quantityByStock.get('stock1'),60)
+ assert.notEqual(getSalesIndex(a),getSalesIndex(b))
+})
