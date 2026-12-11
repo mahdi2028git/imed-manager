@@ -4,6 +4,35 @@
 // the currently viewed one. One IMED source line cannot be reused in two roots.
 const inboundPlanCache=new WeakMap();
 
+// Jalali date adapter for the fiscal years used by these Sepidar/IMED reports.
+// Reject unparseable dates rather than treating them as day zero. Actual
+// leap transition years in 1390–1413 include 1391, 1395, 1399, 1403 and 1408.
+function jalaliDayNumber(value){
+  const digits=String(value??'').replace(/[۰-۹]/g,c=>String('۰۱۲۳۴۵۶۷۸۹'.indexOf(c)))
+    .replace(/[٠-٩]/g,c=>String('٠١٢٣٤٥٦٧٨٩'.indexOf(c)));
+  const match=digits.match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/);
+  if(!match)return null;
+  const y=+match[1],m=+match[2],d=+match[3];
+  if(y<1390||y>1413||m<1||m>12)return null;
+  const leap=y=>[1,5,9,13,17,22,26,30].includes(y%33);
+  const monthDays=m<=6?31:m<=11?30:leap(y)?30:29;
+  if(d<1||d>monthDays)return null;
+  let serial=0;
+  for(let year=1390;year<y;year++)serial+=leap(year)?366:365;
+  return serial+(m<=6?(m-1)*31:186+(m-7)*30)+d-1;
+}
+function saleDistributionLag(saleDate,distributionDate){
+ const sale=jalaliDayNumber(saleDate),distribution=jalaliDayNumber(distributionDate);
+ return sale===null||distribution===null?null:sale-distribution;
+}
+const SaleDateSpecification=Object.freeze({
+ admissible(lag){return lag===null||lag>=-2;},
+ grade(lag){return lag===null?4:lag>=0&&lag<=2?0:lag>=-2&&lag<0?1:lag>=3&&lag<=7?2:3;},
+ state(lag){return lag===null?'تاریخ نامشخص':lag< -2?'فروش بیش از دو روز قبل از توزیع':
+   lag<0?'فروش ۱–۲ روز قبل از توزیع (استثنا)':'فروش هم‌تاریخ یا بعد از توزیع';}
+});
+
+
 // Adapter: the Sepidar source column «مقدار-اصلي» (normalized as
 // «مقدار» in factors_all.xlsx) is available in Mongo/D1 as original_qty.
 // Never substitute the sum of sales invoices for a receipt's actual entry.
@@ -411,7 +440,10 @@ function buildMihanGraph(report, stock, collapsed) {
       const free=number===null?null:number-(usedReceiptByDoc.get(i)||0);
       const target=free===null||receiptCount===null?0:Math.min(
         free,receiptCount,remaining-usedStockSales);
-      const subset=chooseSaleInvoices(newSales,target);
+      const distributionDate=doc.full?.distribution_date||doc.full?.issue_date;
+      const admissibleSales=newSales.filter(row=>
+        SaleDateSpecification.admissible(saleDistributionLag(row.invoice_date,distributionDate)));
+      const subset=chooseSaleInvoices(admissibleSales,target,distributionDate);
       const exactReceipt=number!==null&&receiptCount!==null&&number===receiptCount;
       const fourEqual=exactReceipt&&number===remaining&&subset.complete;
       const tripleEqual=exactReceipt&&subset.complete;
@@ -816,11 +848,21 @@ function buildAllStockGraph(data,stocks){
          receipt.kind!=='receipt'||imed.kind!=='inbound')continue;
       const n=qty(field(sale.fields,'تعداد تخصیص'));
       if(n===null)continue;
+      const sourceDocument=approved.get(imed.globalId.slice('imed:'.length));
+      const lag=saleDistributionLag(field(sale.fields,'تاریخ فروش'),
+        sourceDocument?.distribution_date||sourceDocument?.issue_date);
+      if(!SaleDateSpecification.admissible(lag)){
+        out.dateRejected=(out.dateRejected||0)+1;
+        const detail=out.details[sale.globalId];
+        if(detail)detail.fields.push(['اختلاف تاریخ','فروش بیش از دو روز قبل از توزیع؛ غیرقابل انتخاب']);
+        continue;
+      }
       claims.push({stock_id:sid,sale:sale.globalId,receipt:receipt.globalId,
         imed:imed.globalId,root:'stock:'+sid,qty:n,
         perfect:item.classes==='perfect'&&part.summary?.perfectRoutes>0,
         originalClass:item.classes,goodSource:hasValue(field(sale.fields,'ردیف سپیدار')),
-        docs:part.summary?.selectedDocuments||0});
+        docs:part.summary?.selectedDocuments||0,dateLag:lag,
+        dateReview:SaleDateSpecification.state(lag)});
     }
     out.stockCount++;out.problems+=audit.count;
     for(const [category,n] of Object.entries(audit.categories))
@@ -837,6 +879,7 @@ function buildAllStockGraph(data,stocks){
   };
   claims.sort((a,b)=>Number(b.perfect)-Number(a.perfect)||
     Number(b.docs===1)-Number(a.docs===1)||
+    SaleDateSpecification.grade(a.dateLag)-SaleDateSpecification.grade(b.dateLag)||
     b.qty-a.qty||a.stock_id.localeCompare(b.stock_id)||
     a.sale.localeCompare(b.sale));
   for(const c of claims){
