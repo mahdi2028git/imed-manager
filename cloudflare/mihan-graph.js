@@ -692,7 +692,7 @@ function buildOverviewGraph(stocks) {
 // Document and recipient evidence are loaded from the authenticated report.
 // No private invoices or customer names are embedded in the client script.
 const E=id=>document.getElementById(id);
-let cy=null,report=null,roots=[],allRoots=[],selected='',overview=true,closed=new Set(),selectedNode='',graphData=null,resizeObserver=null,liveReport=null,storedReport=null,storedRoots=[],liveAttempted=false,livePending=false,globalSelectedOnly=false;
+let cy=null,report=null,roots=[],allRoots=[],selected='',overview=true,closed=new Set(),selectedNode='',graphData=null,resizeObserver=null,liveReport=null,storedReport=null,storedRoots=[],liveAttempted=false,livePending=false,globalSelectedOnly=true;
 const fa=v=>v===null||v===undefined||v===''?'نامشخص':typeof v==='number'?v.toLocaleString('fa-IR'):String(v);
 const el=(tag,t)=>{const e=document.createElement(tag);if(t!==undefined)e.textContent=t;return e};
 function layout(){
@@ -1045,71 +1045,136 @@ function layoutAllStocks(){
   cy.layout({name:'preset',animate:false,fit:false,positions:node=>positions.get(node.id())||{x:1360,y:100}}).run();
   cy.fit(undefined,36);
 }
+
+// Keep only four-level, source-backed chains that end in a selected sale
+// with a reference-verified receiver and a checked sale/IMED date. All other
+// candidate links, orphaned documents and unresolved roots are hidden in
+// the global overview, never fabricated or silently treated as confirmed.
+function solvedHorizontalSubgraph(fullGraph){
+  const good=new Set(['perfect','best','equal-parent']);
+  const nodeById=new Map(fullGraph.elements.filter(e=>e.group==='nodes').map(e=>[e.data.id,e]));
+  const parents=new Map();
+  for(const edge of fullGraph.elements){
+    if(edge.group!=='edges'||!good.has(edge.classes))continue;
+    const to=edge.data.target;
+    if(!parents.has(to))parents.set(to,[]);
+    parents.get(to).push(edge);
+  }
+  const keepNodes=new Set(),keepEdges=new Set();
+  let saleCount=0;
+  for(const sale of nodeById.values()){
+    if(sale.data.kind!=='sale'||!good.has(sale.classes)||
+       !(Number(sale.data.consumedQty)>0)||Number(sale.data.issueCount)>0)continue;
+    let included=false;
+    for(const edge3 of parents.get(sale.data.id)||[]){
+      const receipt=nodeById.get(edge3.data.source);
+      if(receipt?.data.kind!=='receipt')continue;
+      for(const edge2 of parents.get(receipt.data.id)||[]){
+        const imed=nodeById.get(edge2.data.source);
+        if(imed?.data.kind!=='inbound')continue;
+        for(const edge1 of parents.get(imed.data.id)||[]){
+          const stock=nodeById.get(edge1.data.source);
+          if(stock?.data.kind!=='stock'||!(Number(stock.data.consumedQty)>0))continue;
+          included=true;
+          for(const id of [stock.data.id,imed.data.id,receipt.data.id,sale.data.id])
+            keepNodes.add(id);
+          for(const edge of [edge1,edge2,edge3])keepEdges.add(edge.data.id);
+        }
+      }
+    }
+    if(included)saleCount++;
+  }
+  const nodes=fullGraph.elements.filter(e=>e.group==='nodes'&&keepNodes.has(e.data.id));
+  const edges=fullGraph.elements.filter(e=>e.group==='edges'&&keepEdges.has(e.data.id));
+  const stocks=nodes.filter(e=>e.data.kind==='stock').length;
+  const sumSales=nodes.filter(e=>e.data.kind==='sale').reduce(
+    (n,e)=>n+Number(e.data.consumedQty||0),0);
+  return {nodes,edges,stockCount:stocks,saleCount,
+    proposedReduction:sumSales,hiddenNodes:Math.max(0,fullGraph.uniqueNodes-nodes.length)};
+}
+// Build independent horizontal components so shared documents keep one node
+// and connections do not zigzag across unrelated stocks. Four fixed RTL
+// columns: stock -> IMED -> Sepidar original receipt -> actual sales.
+function layoutSolvedHorizontalDAG(nodes,edges){
+  const byId=new Map(nodes.map(e=>[e.data.id,e])),leader=new Map(nodes.map(e=>[e.data.id,e.data.id]));
+  const find=id=>{let p=leader.get(id);if(!p)return id;
+    while(p!==leader.get(p))p=leader.get(p);
+    let n=id;while(n!==p){const next=leader.get(n);leader.set(n,p);n=next;}return p;};
+  const join=(a,b)=>{const x=find(a),y=find(b);if(x!==y)leader.set(y,x);};
+  for(const e of edges)if(byId.has(e.data.source)&&byId.has(e.data.target))
+    join(e.data.source,e.data.target);
+  const components=new Map();
+  for(const e of nodes){const key=find(e.data.id);if(!components.has(key))components.set(key,[]);components.get(key).push(e);}
+  const parents=new Map(nodes.map(e=>[e.data.id,[]]));
+  for(const e of edges)parents.get(e.data.target)?.push(e.data.source);
+  const sorted=[...components.values()].sort((a,b)=>{
+    const stock=arr=>arr.filter(e=>e.data.kind==='stock')
+      .map(e=>String(e.data.label||e.data.id)).sort((x,y)=>x.localeCompare(y,'fa',{numeric:true}))[0]||'';
+    return stock(a).localeCompare(stock(b),'fa',{numeric:true});
+  });
+  const positions=new Map(),spacing=118,componentGap=155,axis=[1580,1190,800,410];
+  let nextY=85;
+  for(const component of sorted){
+    const layers=[[],[],[],[]],rank=new Map();
+    for(const e of component){
+      const level=Math.max(0,Math.min(3,Number(e.data.level)||0));
+      layers[level].push(e);
+    }
+    for(let depth=0;depth<4;depth++){
+      const layer=layers[depth];
+      layer.sort((a,b)=>{
+        if(depth===0)return a.data.id.localeCompare(b.data.id,'fa',{numeric:true});
+        const average=id=>{
+          const upstream=(parents.get(id)||[]).filter(p=>rank.has(p));
+          return upstream.length?upstream.reduce((v,p)=>v+rank.get(p),0)/upstream.length:
+            Number.POSITIVE_INFINITY;
+        };
+        return average(a.data.id)-average(b.data.id)||
+          a.data.id.localeCompare(b.data.id,'fa',{numeric:true});
+      });
+      layer.forEach((e,i)=>rank.set(e.data.id,i));
+    }
+    const largest=Math.max(1,...layers.map(layer=>layer.length)),
+      height=Math.max(140,largest*spacing);
+    for(let depth=0;depth<4;depth++){
+      const layer=layers[depth],center=nextY+height/2;
+      layer.forEach((e,i)=>positions.set(e.data.id,{
+        x:axis[depth],y:center+(i-(layer.length-1)/2)*spacing}));
+    }
+    nextY+=height+componentGap;
+  }
+  return {positions,graphWidth:1860,graphHeight:Math.max(550,nextY),
+    componentCount:sorted.length};
+}
+
 function renderOverview(){
   const search=(E('search')?.value||'').trim();
   const positive=(search?roots:allRoots).filter(x=>Number(x.remaining)>0);
   if(!positive.length){E('graphStatus').textContent='کد انبار با مانده مثبت و این جستجو یافت نشد.';return}
-  const controls=E('graphFit')?.parentElement;
-  if(controls&&!E('graphGlobalSelectedOnly')){
-    const mode=el('button','فقط مسیرهای منتخب');
-    mode.id='graphGlobalSelectedOnly';mode.type='button';
-    mode.onclick=()=>{globalSelectedOnly=!globalSelectedOnly;renderOverview();};
-    controls.append(mode);
-  }
-  if(E('graphGlobalSelectedOnly')){
-    E('graphGlobalSelectedOnly').hidden=false;
-    E('graphGlobalSelectedOnly').textContent=globalSelectedOnly?
-      'نمایش تمام ارتباط‌ها':'فقط مسیرهای منتخب';
-  }
+  // The global view intentionally hides all unmatched or provisional
+  // branches, including links without a verified receiver/date.
+  if(E('graphGlobalSelectedOnly'))E('graphGlobalSelectedOnly').hidden=true;
   if(cy){cy.destroy();cy=null}
   const host=E('graphCanvas');if(!host)return;
   host.replaceChildren();
   host.style.cssText='height:78vh;min-height:460px;direction:ltr;touch-action:none;overflow:hidden;position:relative;background:#f7faff';
   graphData=buildAllStockGraph(report,positive);
+  const solved=solvedHorizontalSubgraph(graphData);
+  if(!solved.saleCount){
+    E('graphStatus').textContent='در این فیلتر، مسیر کامل تا فاکتور فروش با گیرنده و تاریخ بررسی‌شده پیدا نشد.';
+    E('graphDetails').replaceChildren(el('p','گزینه‌های ناقص و نامعتبر در نمای افقی پنهان شده‌اند؛ هیچ فاکتور تأییدنشده‌ای سبز نشده است.'));
+    E('graphBranch').disabled=true;
+    return;
+  }
   const canvas=el('canvas');
   canvas.style.cssText='display:block;width:100%;height:100%;touch-action:none;cursor:grab';
   canvas.setAttribute('aria-label','گراف تمام انبارهای مجازی با مانده مثبت؛ حرکت برای جابه‌جایی و بزرگ‌نمایی برای دیدن شاخه‌ها');
   host.append(canvas);
   const ctx=canvas.getContext('2d',{alpha:false});
   if(!ctx){E('graphStatus').textContent='نمایش گراف روی این دستگاه در دسترس نیست.';return}
-  // One DAG, four fixed columns. Shared nodes have only ONE position, and
-  // every source link (even an alternative) points to that same position.
-  const selectedClass=new Set(['perfect','best','equal-parent','receiver-review','receiver-invalid']);
-  const allNodes=graphData.elements.filter(e=>e.group==='nodes');
-  const allEdges=graphData.elements.filter(e=>e.group==='edges');
-  const included=new Set(allNodes.filter(e=>!globalSelectedOnly||
-    e.data.kind==='stock'||selectedClass.has(e.classes)).map(e=>e.data.id));
-  const nodes=allNodes.filter(e=>included.has(e.data.id));
-  const edges=allEdges.filter(e=>included.has(e.data.source)&&
-    included.has(e.data.target)&&(!globalSelectedOnly||selectedClass.has(e.classes)));
-  const index=new Map(nodes.map(e=>[e.data.id,e.data]));
-  const incoming=new Map(nodes.map(e=>[e.data.id,[]]));
-  for(const e of edges)incoming.get(e.data.target)?.push(e.data.source);
-  const levels=[[],[],[],[]],positions=new Map(),rank=new Map();
-  for(const e of nodes){
-    const level=Math.max(0,Math.min(3,Number(e.data.level)||0));
-    levels[level].push(e);
-  }
-  const stockCode=id=>graphData.details[id]?.fields?.find(f=>f[0]==='کد انبار')?.[1]||id;
-  levels[0].sort((a,b)=>String(stockCode(a.data.id)).localeCompare(
-    String(stockCode(b.data.id)),'fa',{numeric:true}));
-  for(let depth=0;depth<=3;depth++){
-    const layer=levels[depth];
-    if(depth>0)layer.sort((a,b)=>{
-      const median=id=>{
-        const previous=(incoming.get(id)||[]).filter(p=>rank.has(p));
-        if(!previous.length)return Number.POSITIVE_INFINITY;
-        return previous.reduce((n,p)=>n+rank.get(p),0)/previous.length;
-      };
-      return median(a.data.id)-median(b.data.id)||
-        a.data.id.localeCompare(b.data.id,'fa',{numeric:true});
-    });
-    layer.forEach((e,i)=>{
-      rank.set(e.data.id,i);
-      positions.set(e.data.id,{x:1610-depth*390,y:110+i*112});
-    });
-  }
-  const graphWidth=1880,graphHeight=Math.max(550,...levels.map(layer=>layer.length*112+220));
+  const nodes=solved.nodes,edges=solved.edges;
+  const {positions,graphWidth,graphHeight,componentCount}=
+    layoutSolvedHorizontalDAG(nodes,edges);
   const view={scale:1,x:0,y:0},ptrs=new Map();
   let w=1,h=1,dpr=1,frame=0,disposed=false,moved=false;
   const colors={stock:'#bfdbfe',stockzero:'#bfdbfe',inbound:'#d7f3ee',receipt:'#fff0c9',sale:'#ece5ff',review:'#ffe7d1',issue:'#b91c1c'};
@@ -1268,9 +1333,9 @@ function renderOverview(){
     height(){return h}
   };
   resize();
-  E('graphStatus').textContent='گراف یکتای چهارسطحی: '+fa(graphData.stockCount)+' انبار آبی · '+fa(graphData.uniqueNodes)+' گره یکتا · '+fa(graphData.sharedNodes)+' گره مشترک · '+fa(graphData.selectedSales)+' فروش منتخب · '+fa(graphData.receiverVerified)+' فروش با کد گیرنده فعال (سبز) · '+fa(graphData.receiverMissing)+' بدون کد گیرنده (قرمز) · '+fa(graphData.receiverUnverified)+' کد نیازمند تأیید (زرد) · کاهش پیشنهادی '+fa(graphData.proposedReduction)+' عدد · '+fa(graphData.conflicts)+' تعارض ظرفیت · '+fa(graphData.problems)+' هشدار. این رنگ‌ها تأیید نهایی آیمد نیستند.';
+  E('graphStatus').textContent='درخت افقی میهن: '+fa(solved.stockCount)+' انبار دارای مسیر · '+fa(nodes.length)+' گره یکتا در چهار ستون · '+fa(solved.saleCount)+' فاکتور فروش با کد گیرنده و تاریخ بررسی‌شده · کاهش پیشنهادی '+fa(solved.proposedReduction)+' عدد · '+fa(componentCount)+' مجموعه متصل؛ '+fa(solved.hiddenNodes)+' گره ناقص یا جایگزین برای خلوتی نمایش پنهان است. تأیید نهایی آیمد انجام نشده.';
   const categories=Object.entries(graphData.categories).sort((a,b)=>b[1]-a[1]);
-  E('graphDetails').replaceChildren(el('h4','گراف سراسری یکتا'),el('p','یک گره برای هر سند واقعی آیمد، رسید سپیدار و ردیف فروش. ستون‌ها از راست به چپ: انبار آبی ← آیمد ← رسید با مقدار اصلی ← فروش. فروش منتخب با کد گیرنده مرجع فعال سبز می‌شود؛ بدون کد یا کد نامعتبر قرمز و کد تأییدنشده زرد است. این کنترل اولیه گیرنده، سایر شروط سامانه آیمد را تأیید نمی‌کند. تاریخ فروش از دو روز قبل توزیع قابل قبول است؛ تاریخ قدیمی‌تر انتخاب نمی‌شود. مصرف و مانده قابل تخصیص هر سند جداگانه نمایش داده می‌شود. CP-SAT هنوز به گراف زنده وصل نشده است.'));
+  E('graphDetails').replaceChildren(el('h4','درخت افقی، فقط مسیرهای دارای نتیجه'),el('p','از راست به چپ: انبار مجازی آبی ← سند توزیع آیمد ← رسید سپیدار با مقدار اصلی ← فاکتور فروش دارای کد گیرنده فعال در مرجع. هر سند و ردیف فروش واقعی یک گره یکتا دارد؛ شاخه بدون فاکتور منتخب یا بدون تأیید اولیه گیرنده و تاریخ در این نما نمایش داده نمی‌شود. مسیر سبز صرفاً پیشنهاد است و پذیرش قطعی در آیمد نیست.'));
   if(categories.length)E('graphDetails').append(el('p','دلایل هشدار: '+categories.slice(0,10).map(([key,n])=>key+' '+fa(n)).join('، ')));
   E('graphBranch').disabled=true;
 }
