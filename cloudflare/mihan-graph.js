@@ -1915,7 +1915,125 @@ function quickAuditStock(data,stock){
 }
 
 function showDetails(id){const d=graphData?.details[id];selectedNode=id||'';const p=E('graphDetails');p.replaceChildren();if(!d){p.append(el('p','برای مشاهده جزئیات روی یک گره بزنید.'));return}p.append(el('h4',d.label.replaceAll('\n',' · ')));const dl=el('dl');for(const [k,v] of d.fields){dl.append(el('dt',k),el('dd',fa(v)))}p.append(dl);graphDateEditor(p,d);const hasChild=id==='stock'||id.startsWith('inbound:')||id.startsWith('receipt:')||id.startsWith('overview:supplier:')||id==='overview:root';E('graphBranch').disabled=!hasChild;E('graphBranch').textContent=closed.has(id)?'باز کردن شاخه':'بستن شاخه'}
-function render(){if(overview){renderOverview();return;}
+let stockCardPage=1,stockCardQuery='',stockCardFilter='all';
+function stockCardSummary(data,stock,rows){
+ const distinct=(values)=>new Set(values.filter(Boolean));
+ const invoices=new Set(),receipts=new Set(),missing=new Set();let unknown=0;
+ for(const r of rows){
+  const inv=graphInvoiceIdentity([['شماره فاکتور',r.invoice_no],['تاریخ فروش',r.invoice_date]]);
+  if(inv)invoices.add(inv);else unknown++;
+  if(r.receipt_id)receipts.add(String(r.receipt_id));
+  if(!r.receiver_code)missing.add(String(r.sale_line_id||r._id||unknown));
+ }
+ const docs=distinct((data.inbound_by_stock?.[String(stock._id)]||[]).map(r=>String(r.inbound_line_id||'')));
+ return {stock,docs:docs.size,receipts:receipts.size,invoices:invoices.size,unknown,missing:missing.size,rows:rows.length};
+}
+function installStockCardsStyle(){
+ if(E('mihanStockCardsCss'))return;
+ const style=el('style');style.id='mihanStockCardsCss';
+ style.textContent=".msc-host{display:block!important;position:relative!important;height:auto!important;min-height:320px!important;max-height:none!important;overflow:visible!important;direction:rtl!important;touch-action:auto!important;background:#f4f7fb!important;padding:14px!important;box-sizing:border-box;container-type:inline-size;color:#20364b;font:13px Tahoma,Arial,sans-serif}.msc-top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:14px}.msc-top h3{margin:0 0 6px;font-size:19px;color:#163958}.msc-top p,.msc-stats{margin:0 0 10px;line-height:1.9;color:#52677d}.msc-controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.msc-controls input,.msc-controls select,.msc-button{min-height:36px;border:1px solid #c8d6e5;border-radius:8px;background:white;color:#20364b;padding:7px 10px;font:inherit}.msc-controls input{width:min(300px,100%)}.msc-button{cursor:pointer}.msc-button:disabled{opacity:.45;cursor:default}.msc-button:focus-visible,.msc-card:focus-visible{outline:2px solid #2563eb;outline-offset:2px}.msc-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;align-items:stretch}.msc-card{display:flex;flex-direction:column;gap:7px;text-align:right;align-items:stretch;min-width:0;min-height:185px;border:1px solid #d5e0ec;border-top:4px solid #2563eb;border-radius:12px;padding:12px;background:white;color:#20364b;font:inherit;cursor:pointer;box-shadow:0 2px 6px #1639580d;white-space:normal;overflow-wrap:anywhere}.msc-card:hover{border-color:#2563eb;background:#f8fbff}.msc-id{font-size:14px;color:#174e91}.msc-name{line-height:1.7;min-height:40px}.msc-code{direction:ltr;text-align:right;font-size:10px;color:#52677d}.msc-balance{display:flex;align-items:baseline;justify-content:space-between;gap:5px;border-radius:8px;background:#eaf2ff;padding:8px}.msc-balance strong{font-size:17px;color:#164785}.msc-counts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;text-align:center}.msc-counts div{display:flex;flex-direction:column;gap:3px;border-radius:6px;background:#f2f5f8;padding:5px 2px}.msc-counts small{font-size:10px}.msc-counts b{font-size:15px}.msc-state{border-radius:6px;padding:5px;font-size:11px;font-weight:bold}.msc-warn{background:#fff0d6;color:#80520c}.msc-info{background:#e8f2ff;color:#174e91}.msc-card>span:last-child{margin-top:auto;color:#174e91;font-weight:bold}.msc-pagination{display:flex;gap:10px;align-items:center;justify-content:center;margin-top:12px}.msc-tree{display:flex;flex-direction:column;gap:10px}.msc-node{border:1px solid #d6e1ed;border-right:4px solid #d97706;border-radius:10px;background:white;min-width:0;overflow-wrap:anywhere}.msc-root{border-right-color:#2563eb}.msc-good{border-right-color:#15803d}.msc-bad{border-right-color:#dc2626}.msc-node summary{cursor:pointer;padding:12px;line-height:1.7;background:#f8fafc}.msc-root>summary{background:#eaf2ff}.msc-good>summary{background:#ecfdf3}.msc-bad>summary{background:#fff1f1}.msc-node-title{display:inline-flex;vertical-align:middle;flex-wrap:wrap;align-items:center;gap:8px}.msc-node-title strong{color:#284b71}.msc-node-title small{color:#52677d}.msc-node-body{padding:10px}.msc-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:6px;margin:10px 0}.msc-fields>div{background:#f4f7fa;padding:7px;border-radius:6px;min-width:0}.msc-fields dt{font-size:11px;color:#53697c}.msc-fields dd{margin:3px 0 0;white-space:normal;color:#20364b}.msc-branch{display:flex;flex-direction:column;gap:10px;border-right:2px solid #b9c9dc;padding-right:12px;margin:12px 4px 0 0}.msc-links{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0}.msc-node[open]>summary{border-bottom:1px solid #dce5ef}@container(max-width:1100px){.msc-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}@container(max-width:850px){.msc-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}@container(max-width:620px){.msc-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.msc-host{padding:8px!important}.msc-branch{padding-right:7px;margin-right:0}}@container(max-width:350px){.msc-grid{grid-template-columns:1fr}}";
+ document.head.append(style);
+}
+function stockViewButton(label,action){
+ const b=el('button',label);b.type='button';b.className='msc-button';b.onclick=action;return b;
+}
+function openStockCard(id){
+ selected=String(id);if(E('graphStock'))E('graphStock').value=selected;overview=false;closed.clear();selectedNode='stock';
+ if(E('graphOverview'))E('graphOverview').textContent='نمای کلی همه انبارها';
+ render();E('graphCanvas')?.scrollIntoView?.({block:'start',behavior:'auto'});
+}
+function renderStockCards(){
+ const host=E('graphCanvas');if(!host||!report)return;
+ if(cy){cy.destroy();cy=null;}installStockCardsStyle();
+ host.className=host.className.replace(/\bmsc-host\b/g,'').trim()+' msc-host';host.style.cssText='';host.replaceChildren();
+ for(const id of ['graphInventorySearch','graphInventoryReset','graphTileColumns','graphGlobalSelectedOnly','graphFit','graphZoomIn','graphZoomOut','graphBranch','graphExpand'])if(E(id))E(id).hidden=true;
+ const top=el('div');top.className='msc-top';
+ const heading=el('div');heading.append(el('h3','انبارهای مجازی'),el('p','هر کارت یک انبار مستقل است؛ برای مشاهده زنجیره کامل اسناد، کارت را باز کنید.'));
+ const search=el('input');search.type='search';search.placeholder='کد انبار، IRC، کالا، تأمین‌کننده یا فاکتور';search.setAttribute('aria-label','جستجوی انبارها');search.value=stockCardQuery;
+ const filter=el('select');filter.setAttribute('aria-label','فیلتر وضعیت انبار');for(const [v,t] of [['all','همه انبارها'],['sales','دارای ردیف فروش'],['none','بدون ردیف فروش'],['missing','کد گیرنده ناقص']]){const opt=el('option',t);opt.value=v;filter.append(opt);}filter.value=stockCardFilter;
+ const controls=el('div');controls.className='msc-controls';controls.append(search,filter,stockViewButton('پاک کردن فیلتر',()=>{search.value='';filter.value='all';stockCardQuery='';stockCardFilter='all';stockCardPage=1;draw();}));top.append(heading,controls);host.append(top);
+ const stats=el('p');stats.className='msc-stats';stats.setAttribute('role','status');
+ const grid=el('div');grid.className='msc-grid';const pages=el('div');pages.className='msc-pagination';host.append(stats,grid,pages);
+ const index=getSalesIndex(report).byStock;
+ const summaries=allRoots.filter(s=>Number(s.remaining)>0).map(s=>stockCardSummary(report,s,index.get(String(s._id))||[]));
+ function draw(){
+  const q=graphNorm(stockCardQuery).toLowerCase();
+  const matches=summaries.filter(x=>{
+   if(stockCardFilter==='sales'&&!x.rows||stockCardFilter==='none'&&x.rows||stockCardFilter==='missing'&&!x.missing)return false;
+   const s=x.stock,base=[s.inventory_code,s.irc,s.item_name,s.issuer].map(graphNorm).join(' ').toLowerCase();
+   return !q||base.includes(q)||(index.get(String(s._id))||[]).some(a=>[a.invoice_no,a.purchase_no,a.customer].map(graphNorm).join(' ').toLowerCase().includes(q));
+  });
+  const pageSize=50,total=Math.max(1,Math.ceil(matches.length/pageSize));stockCardPage=Math.min(total,Math.max(1,stockCardPage));grid.replaceChildren();pages.replaceChildren();
+  stats.textContent=fa(matches.length)+' انبار از '+fa(summaries.length)+' انبار دارای مانده مثبت | صفحه '+fa(stockCardPage)+' از '+fa(total);
+  for(const x of matches.slice((stockCardPage-1)*pageSize,stockCardPage*pageSize)){
+   const s=x.stock,card=el('button');card.type='button';card.className='msc-card';card.onclick=()=>openStockCard(s._id);
+   const id=el('strong','انبار '+fa(s.inventory_code));id.className='msc-id';
+   const name=el('span',s.item_name||'نام کالا نامشخص');name.className='msc-name';
+   const irc=el('small','IRC: '+fa(s.irc));irc.className='msc-code';
+   const balance=el('div');balance.className='msc-balance';balance.append(el('small','مانده مجازی'),el('strong',fa(Number(s.remaining))));
+   const counts=el('div');counts.className='msc-counts';
+   for(const [v,t] of [[x.docs,'سند آیمد'],[x.receipts,'رسید سپیدار'],[x.invoices,'فاکتور']]){const m=el('div');m.append(el('b',fa(v)),el('small',t));counts.append(m);}
+   const status=el('span',x.missing?'کد گیرنده ناقص':x.rows?'مسیر فروش نامزد':'فروش مرتبط یافت نشد');status.className='msc-state '+(x.missing||!x.rows?'msc-warn':'msc-info');
+   card.append(id,name,irc,balance,counts,status);
+   if(x.unknown)card.append(el('small',fa(x.unknown)+' ردیف با شماره فاکتور نامشخص'));
+   card.append(el('span','مشاهده درخت کامل ←'));grid.append(card);
+  }
+  if(!matches.length)grid.append(el('p','انباری با این فیلتر یافت نشد.'));
+  const prev=stockViewButton('قبلی',()=>{stockCardPage--;draw();host.scrollIntoView({block:'start'});});prev.disabled=stockCardPage<=1;
+  const next=stockViewButton('بعدی',()=>{stockCardPage++;draw();host.scrollIntoView({block:'start'});});next.disabled=stockCardPage>=total;
+  pages.append(prev,el('span',fa(stockCardPage)+' / '+fa(total)),next);
+ }
+ search.oninput=()=>{stockCardQuery=search.value;stockCardPage=1;draw();};filter.onchange=()=>{stockCardFilter=filter.value;stockCardPage=1;draw();};draw();
+ E('graphStatus').textContent='نمای مستقل انبارها؛ تعداد اسناد و فروش‌ها صرفاً نامزد تطبیق است، نه ثبت یا کسر قطعی.';
+ E('graphDetails').replaceChildren(el('h4','راهنمای نمایش'),el('p','هر انبار جداست. کارت‌ها از داده موجود ساخته می‌شوند؛ با باز کردن هر انبار، تاریخ‌ها، تعدادها، ارتباط‌ها و هشدارهای همان انبار را ببینید.'));
+}
+function stockTreeStructure(elements){
+ const nodes=elements.filter(e=>e.group==='nodes'&&e.data.kind!=='issue'),byId=new Map(nodes.map(n=>[n.data.id,n])),incoming=new Map(),children=new Map();
+ const priority=e=>({perfect:5,best:4,'equal-parent':3,candidate:2,alternative:1,'alternative-link':0}[e.classes]??0);
+ for(const e of elements){if(e.group!=='edges'||!byId.has(e.data.source)||!byId.has(e.data.target)||e.data.source===e.data.target)continue;if(!incoming.has(e.data.target))incoming.set(e.data.target,[]);incoming.get(e.data.target).push(e);}
+ const primary=new Map();for(const n of nodes){const es=incoming.get(n.data.id)||[];es.sort((a,b)=>priority(b)-priority(a));if(es.length){primary.set(n.data.id,es[0]);const from=es[0].data.source;if(!children.has(from))children.set(from,[]);children.get(from).push(n.data.id);}}
+ const cross=new Map();for(const es of incoming.values())for(const e of es){if(primary.get(e.data.target)===e)continue;if(!cross.has(e.data.source))cross.set(e.data.source,[]);cross.get(e.data.source).push(e);}return {nodes,byId,incoming,children,primary,cross};
+}
+function renderReadableStock(){
+ const s=allRoots.find(r=>String(r._id)===selected),host=E('graphCanvas');if(!host)return;if(!s){overview=true;renderStockCards();return;}
+ if(cy){cy.destroy();cy=null;}installStockCardsStyle();host.className=host.className.replace(/\bmsc-host\b/g,'').trim()+' msc-host';host.style.cssText='';host.replaceChildren();
+ for(const id of ['graphInventorySearch','graphInventoryReset','graphTileColumns','graphGlobalSelectedOnly','graphFit','graphZoomIn','graphZoomOut','graphBranch','graphExpand'])if(E(id))E(id).hidden=true;
+ const part=buildMihanGraph(report,s,new Set()),audited=auditStockGraph(report,s,part);graphData=part;
+ const tree=stockTreeStructure(part.elements),rendered=new Set(),views=new Map(),actions=[];
+ const top=el('div');top.className='msc-top';
+ const title=el('div');title.append(el('h3','انبار '+fa(s.inventory_code)+' — '+(s.item_name||'نامشخص')),el('p','مانده فعلی: '+fa(Number(s.remaining))+' | تاریخ ورود: '+fa(s.entry_date)+' | IRC: '+fa(s.irc)));
+ const buttons=el('div');buttons.className='msc-controls';buttons.append(stockViewButton('بازگشت به همه انبارها',()=>{overview=true;selectedNode='overview:root';if(E('graphOverview'))E('graphOverview').textContent='نمای تک‌کد انبار';render();}),stockViewButton('باز کردن همه شاخه‌ها',()=>{actions.forEach(d=>d.open=true);}),stockViewButton('جمع کردن شاخه‌ها',()=>{actions.forEach(d=>d.open=false);}));top.append(title,buttons);host.append(top);
+ const legend=el('p','سبز: تطبیق محلی پیشنهادی | زرد: نیازمند بررسی | قرمز: مغایرت | هیچ رنگی به معنی تأیید آیمد نیست.');legend.className='msc-stats';host.append(legend);
+ const content=el('div');content.className='msc-tree';host.append(content);
+ function focus(id){const node=views.get(id);if(node){for(let p=node.parentElement;p&&p!==host;p=p.parentElement)if(p.tagName==='DETAILS')p.open=true;node.open=true;node.scrollIntoView({block:'nearest'});}showDetails(id);}
+ const caption=id=>{const d=part.details[id],n=tree.byId.get(id);return (d?.label||n?.data.label||id).split('\n').slice(0,2).join(' · ');};
+ const val=(d,key)=>d?.fields?.find(x=>x[0]===key)?.[1];
+ function renderNode(id,parent){
+  if(rendered.has(id)||!tree.byId.has(id))return;rendered.add(id);
+  const n=tree.byId.get(id),d=part.details[id]||{fields:[]},edge=tree.primary.get(id),kind=n.data.kind;
+  const good=['perfect','best','equal-parent'].includes(edge?.classes||n.classes),bad=Number(n.data.issueCount)>0||n.classes==='receiver-invalid';
+  const node=el('details');node.className='msc-node '+(kind==='stock'?'msc-root':bad?'msc-bad':good?'msc-good':'msc-pending');node.open=kind==='stock'||id.startsWith('inbound:')||id.startsWith('receipt:');views.set(id,node);actions.push(node);
+  const summary=el('summary');const header=el('div');header.className='msc-node-title';
+  const tag=kind==='stock'?'انبار مجازی':id.startsWith('inbound:')?'سند آیمد':id.startsWith('receipt:')?'رسید سپیدار':kind==='sale'?'فاکتور فروش':'نیازمند بررسی';
+  header.append(el('strong',tag),el('span',kind==='stock'?fa(s.inventory_code):fa(val(d,'شماره فاکتور')??val(d,'شماره رسید')??val(d,'شماره سند')??d.label?.split('\n')[0])));
+  const line=el('small');const date=val(d,'تاریخ فروش')??val(d,'تاریخ رسید سپیدار')??val(d,'تاریخ توزیع')??val(d,'تاریخ صدور')??val(d,'تاریخ ورود');
+  const qty=val(d,'تعداد تخصیص')??val(d,'تعداد رسید')??val(d,'تعداد توزیع')??val(d,'مانده فعلی');
+  line.textContent='تاریخ: '+fa(date)+' | تعداد: '+fa(qty)+(bad?' | '+fa(Number(n.data.issueCount)||1)+' هشدار':'');header.append(line);summary.append(header);node.append(summary);
+  const body=el('div');body.className='msc-node-body';summary.addEventListener('click',()=>showDetails(id));
+  const metadata=el('details');metadata.className='msc-meta';metadata.append(el('summary','مشخصات کامل سند'));
+  const fields=el('dl');fields.className='msc-fields';for(const [k,v] of d.fields||[]){const pair=el('div');pair.append(el('dt',k),el('dd',fa(v)));fields.append(pair);}metadata.append(fields);body.append(metadata);
+  const other=(tree.incoming.get(id)||[]).filter(e=>e!==edge);
+  if(other.length){const links=el('div');links.className='msc-links';links.append(el('strong','ارتباط‌های دیگر همین سند (بدون تکرار گره)'));for(const e of other)links.append(stockViewButton('← '+caption(e.data.source),()=>focus(e.data.source)));body.append(links);}
+  const extra=tree.cross.get(id)||[];if(extra.length){const links=el('div');links.className='msc-links';links.append(el('strong','سندهای مشترک این مسیر'));for(const e of extra)links.append(stockViewButton('← '+caption(e.data.target),()=>focus(e.data.target)));body.append(links);}
+  const kids=tree.children.get(id)||[];if(kids.length){const branch=el('div');branch.className='msc-branch';for(const child of kids)renderNode(child,branch);body.append(branch);}
+  node.append(body);parent.append(node);
+ }
+ renderNode('stock',content);for(const n of tree.nodes)if(!rendered.has(n.data.id))renderNode(n.data.id,content);
+ E('graphStatus').textContent='درخت مستقل انبار '+fa(s.inventory_code)+' | '+fa(tree.nodes.length)+' گره | '+fa(audited.count)+' هشدار | مسیرها صرفاً پیشنهادی هستند.';
+ showDetails('stock');
+}
+function render(){if(overview)renderStockCards();else renderReadableStock();}
+function renderLegacy(){if(overview){renderOverview();return;}
 if(E('graphTileColumns'))E('graphTileColumns').hidden=true;
 if(E('graphInventorySearch'))E('graphInventorySearch').hidden=true;
 if(E('graphInventoryReset'))E('graphInventoryReset').hidden=true;
@@ -1997,11 +2115,7 @@ async function loadLive(){
 function init(){if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',graphDailyUploadControls,{once:true});else graphDailyUploadControls();if(!E('graphCanvas'))return;graphXmlFooter();
   const style=el('style');style.textContent="\n  .mihan-overview-bar{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:16px}\n  .mihan-overview-title{display:flex;flex-direction:column;gap:2px;color:#17436d}\n  .mihan-overview-title strong{font-size:16px}\n  .mihan-overview-title span,.mihan-overview-count{font-size:12px;color:#4b647b}\n  .mihan-overview-tree{max-height:none;direction:rtl}\n  .mihan-overview-supplier{background:#fff;border:1px solid #d7e1eb;border-right:4px solid #17639b;margin:11px 0;border-radius:9px;padding:6px 10px}\n  .mihan-overview-supplier>summary{cursor:pointer;display:flex;justify-content:space-between;gap:10px;align-items:center;padding:10px 6px;flex-wrap:wrap;color:#1c405d;list-style:disclosure-closed}\n  .mihan-overview-supplier>summary span{font-size:12px;color:#55768d}\n  .mihan-overview-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(205px,1fr));gap:9px;padding:8px 2px 13px}\n  .mihan-overview-item{display:flex;flex-direction:column;gap:4px;min-height:106px;direction:rtl;text-align:right;color:#233850;white-space:normal;background:#f7fbff;border:1px solid #bfcee0;border-right:4px solid #2975b2;border-radius:8px;padding:9px;cursor:pointer}\n  .mihan-overview-item:hover,.mihan-overview-item:focus-visible{outline:2px solid #1d659b;background:#e8f3ff}\n  .mihan-overview-item strong{font-size:13px}\n  .mihan-overview-item span{font-size:12px;overflow-wrap:anywhere}\n  .mihan-overview-item small{font-size:11px;color:#4b667a}\n  ";document.head.append(style);const overviewButton=el('button','نمای تک‌کد انبار');overviewButton.id='graphOverview';overviewButton.type='button';const fit=E('graphFit');fit?.parentNode?.insertBefore(overviewButton,fit);overviewButton.onclick=()=>{overview=!overview;closed.clear();selectedNode=overview?'overview:root':'stock';overviewButton.textContent=overview?'نمای تک‌کد انبار':'نمای کلی همه انبارها';render();};E('graphLiveRefresh').onclick=loadLive;E('graphStock').onchange=()=>{
   selected=E('graphStock').value;
-  if(overview){
-    if(cy?.focusNode?.('stock:'+selected))showDetails('stock:'+selected);
-    else {renderOverview();cy?.focusNode?.('stock:'+selected);}
-    return;
-  }
+  if(overview){openStockCard(selected);return;}
   closed.clear();selectedNode='stock';render();
 };E('graphFit').onclick=()=>{if(cy){cy.resize();cy.fit(undefined,32)}};for(const [id,factor] of [['graphZoomIn',1.3],['graphZoomOut',1/1.3]])E(id).onclick=()=>{if(cy)cy.zoom({level:Math.max(cy.minZoom(),Math.min(cy.maxZoom(),cy.zoom()*factor)),renderedPosition:{x:cy.width()/2,y:cy.height()/2}})};
 E('graphBranch').onclick=()=>{if(!selectedNode)return;if(closed.has(selectedNode))closed.delete(selectedNode);else closed.add(selectedNode);render()};
