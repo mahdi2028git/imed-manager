@@ -163,3 +163,12 @@ test('mobile horizontal viewport never auto-fits all 297 stock rows',()=>{
  assert.ok(source.includes('function layoutSolvedHorizontalDAG('));
  assert.ok(source.includes("direction:rtl"));
 });
+
+test('mobile horizontal column buttons pan instead of switching to vertical tree',()=>{
+ assert.ok(source.includes("['انبار 🔵','سند آیمد','رسید سپیدار','فروش / نتیجه']"));
+ assert.ok(source.includes('cell.onclick=()=>cy?.focusColumn?.(depth)'));
+ assert.ok(source.includes('focusColumn(depth){'));
+ assert.ok(source.includes('view.x=w*.50-x*view.scale'));
+ assert.ok(source.includes('clicking an inventory root stays in the global horizontal view')||
+   source.includes('Clicking an inventory root stays in the global horizontal view'));
+});
