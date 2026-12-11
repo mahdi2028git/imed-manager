@@ -49,17 +49,19 @@ function renderData(args){
 }
 const ids=g=>new Set(g.nodes.map(x=>x.data.id));
 
-test('only source-backed 4-level successful path remains visible',()=>{
- const {full,solved,layout}=renderData({});
- assert.ok(full.uniqueNodes>solved.nodes.length,'incomplete branch must disappear');
- assert.equal(solved.stockCount,1);
+test('successful path and one documented review result per unsolved stock',()=>{
+ const {solved,layout}=renderData({});
+ assert.equal(solved.stockCount,2);
+ assert.equal(solved.solvedStocks,1);
+ assert.equal(solved.reviewedStocks,1);
+ assert.equal(solved.outcomeCount,2);
  assert.equal(solved.saleCount,1);
- assert.equal(solved.nodes.length,4);
- assert.equal(solved.edges.length,3);
  assert.equal(solved.proposedReduction,100);
- assert.deepEqual([...ids(solved)].sort(),['imed:d1','receipt:r1','sale:line1','stock:s1']);
- assert.ok(!ids(solved).has('stock:s-unmatched'));
- assert.equal(layout.componentCount,1);
+ assert.ok(ids(solved).has('stock:s-unmatched'));
+ assert.ok(ids(solved).has('review:s-unmatched:outcome'));
+ assert.ok(ids(solved).has('imed:d-unmatched'));
+ assert.equal(solved.nodes.filter(n=>n.data.kind==='sale').length,1);
+ assert.equal(layout.componentCount,2);
 });
 test('all four columns follow RTL horizontal progression',()=>{
  const {solved,layout}=renderData({});
@@ -69,22 +71,27 @@ test('all four columns follow RTL horizontal progression',()=>{
  assert.ok(x('receipt:r1')>x('sale:line1'));
  assert.equal(new Set(solved.nodes.map(n=>layout.positions.get(n.data.id).x)).size,4);
 });
-test('receiver missing -> no successful sales or orphaned stock/IMED nodes',()=>{
+test('receiver missing -> retain blue inventory and one yellow review outcome',()=>{
  const {solved}=renderData({receiverCode:''});
  assert.equal(solved.saleCount,0);
- assert.equal(solved.nodes.length,0);
- assert.equal(solved.edges.length,0);
- assert.equal(solved.stockCount,0);
+ assert.equal(solved.stockCount,2);
+ assert.equal(solved.reviewedStocks,2);
+ assert.equal(solved.nodes.filter(n=>n.data.kind==='stock').length,2);
+ assert.equal(solved.nodes.filter(n=>n.classes==='needs-review').length,2);
+ assert.equal(solved.nodes.filter(n=>n.data.kind==='sale').length,0);
 });
-test('unknown receiver reference -> hide provisional sale',()=>{
+test('unknown receiver reference -> unsolved sales remain hidden, reason visible',()=>{
  const {solved}=renderData({receiverCode:'00000000',known:false});
  assert.equal(solved.saleCount,0);
- assert.equal(solved.nodes.length,0);
+ assert.equal(solved.stockCount,2);
+ assert.equal(solved.reviewedStocks,2);
+ assert.ok(solved.outcomes.every(x=>x.state==='needs-review'));
 });
-test('sale earlier than distribution by three days -> no successful path',()=>{
+test('sale earlier than distribution by three days -> review, not green',()=>{
  const {solved}=renderData({saleDate:'1403/09/17'});
  assert.equal(solved.saleCount,0);
- assert.equal(solved.nodes.length,0);
+ assert.equal(solved.reviewedStocks,2);
+ assert.ok(solved.nodes.every(n=>n.data.kind!=='sale'));
 });
 test('sale exactly two days earlier remains a success',()=>{
  const {solved}=renderData({saleDate:'1403/09/18'});
@@ -101,13 +108,46 @@ test('shared IMED, receipt and sale reference are not duplicated in horizontal v
  assert.equal(new Set(solved.nodes.map(x=>x.data.id)).size,solved.nodes.length);
  assert.ok([...layout.positions.values()].every(p=>Number.isFinite(p.x)&&Number.isFinite(p.y)));
 });
-test('all visible edges have unique real nodes and exactly four business levels',()=>{
+test('all displayed edges have valid unique sources; review links are not green',()=>{
  const {solved,layout}=renderData({});
  const nodeIds=ids(solved);
  for(const edge of solved.edges){
   assert.ok(nodeIds.has(edge.data.source));
   assert.ok(nodeIds.has(edge.data.target));
-  assert.ok(['best','perfect','equal-parent'].includes(edge.classes));
+  assert.ok(['best','perfect','equal-parent','alternative','needs-review'].includes(edge.classes));
+  if(edge.data.target.includes(':outcome'))
+    assert.equal(edge.classes,'needs-review');
  }
  assert.equal(layout.positions.size,nodeIds.size);
+});
+
+test('all 297 positive inventory roots retain a distinct non-fictional answer',()=>{
+ const stocks=Array.from({length:297},(_,i)=>({
+   _id:'no-sale-'+i,inventory_code:String(100000+i),remaining:100,
+   irc:'IRC-'+i,item_name:'کالای '+i,issuer:'میهن'}));
+ const report={stock:stocks,inbound_documents:[],allocation:[],
+   inbound_by_stock:{},receiver_reference:{},receipt_original_qty:{}};
+ const full=buildAllStockGraph(report,stocks);
+ const solved=solvedHorizontalSubgraph(full);
+ assert.equal(solved.stockCount,297);
+ assert.equal(solved.reviewedStocks,297);
+ assert.equal(solved.outcomeCount,297);
+ assert.equal(solved.saleCount,0);
+ assert.equal(solved.proposedReduction,0);
+ assert.equal(new Set(solved.nodes.map(n=>n.data.id)).size,solved.nodes.length);
+ for(const stock of stocks){
+   const id='stock:'+stock._id;
+   const reviews=solved.outcomes.filter(x=>x.stock_id===id);
+   assert.equal(reviews.length,1);
+   assert.equal(reviews[0].state,'needs-review');
+   assert.ok(solved.edges.some(x=>x.data.source===id));
+ }
+});
+test('review candidates use original IMED source identity, not a fictional invoice',()=>{
+ const {solved}=renderData({receiverCode:''});
+ const candidate=solved.outcomes.find(x=>x.stock_id==='stock:s1');
+ assert.equal(candidate.candidate_imed,'imed:d1');
+ assert.ok(solved.edges.some(e=>e.data.source==='imed:d1'&&
+   e.data.target==='review:s1:outcome'&&e.classes==='needs-review'));
+ assert.ok(solved.nodes.every(n=>n.data.kind!=='sale'));
 });
