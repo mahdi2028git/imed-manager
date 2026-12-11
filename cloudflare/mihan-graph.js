@@ -71,8 +71,9 @@ function buildMihanGraph(report, stock, collapsed) {
     const full=inboundFull.get(String(doc.inbound_line_id))||{};
     let score=0;const why=[];
     const quantity=val(doc.qty??full.qty),rq=val(r.receipt_qty??r.quantity??r.reserved_initial);
-    if(quantity!==null&&rq!==null&&rq>0){const ratio=Math.min(quantity,rq)/Math.max(quantity,rq);
-      score+=25*ratio;if(quantity===rq)why.push('تعداد برابر');}
+    const sameQty=quantity!==null&&rq!==null&&quantity>0&&rq>0&&quantity===rq;
+    if(quantity!==null&&rq!==null&&quantity>0&&rq>0){const ratio=Math.min(quantity,rq)/Math.max(quantity,rq);
+      score+=25*ratio;if(sameQty)why.push('تعداد دقیقاً برابر');}
     const text=sim(full.product_name||stock.item_name,r.product_name||r.item_name);
     score+=35*text;if(text>.65)why.push('نام نزدیک');
     const issuer=sim(full.issuer||stock.issuer,r.supplier||r.counterparty||r.doc?.[0]);
@@ -80,14 +81,29 @@ function buildMihanGraph(report, stock, collapsed) {
     const dt=dateIndex(full.distribution_date||full.issue_date),dr=dateIndex(r.purchase_date||r.date||r.doc?.[1]);
     if(dt!==null&&dr!==null){const diff=Math.abs(dt-dr);if(diff<=2){score+=diff===0?20:14;why.push('تاریخ ±۲ روز');}
       else if(diff<=7)score+=4;}
-    return {score,why:why.join('، ')||'اولویت ترکیبی نام و تعداد و تاریخ'};
+    return {score,sameQty,why:why.join('، ')||'اولویت ترکیبی نام و تعداد و تاریخ'};
   }
   const usedReceiptIds=new Set();
   for(const [key,r] of receipts){
-    let winner=0,best=-Infinity,reason='';
-    for(let j=0;j<docs.length;j++){const rank=rankReceipt(r,docs[j]);
-      if(rank.score>best){best=rank.score;winner=j;reason=rank.why;}}
-    const parent=itemIds[winner]||'stock',id='receipt:'+key;
+    let winner=-1,best=-Infinity,reason='',hasExactQty=false;
+    for(let j=0;j<docs.length;j++){
+      const rank=rankReceipt(r,docs[j]);
+      // Exact quantity always wins over a higher fuzzy text/date score.
+      if((rank.sameQty&&!hasExactQty)||(rank.sameQty===hasExactQty&&rank.score>best)){
+        best=rank.score;winner=j;reason=rank.why;hasExactQty=rank.sameQty;
+      }
+    }
+    // Never attach a receipt to an unrelated IMED document merely because
+    // fuzzy name/date similarity is high. Retain it as an unresolved candidate.
+    let parent=itemIds[winner]||'stock';
+    if(!hasExactQty){
+      parent='inbound:quantity-unmatched:'+key;
+      add(parent,'سند آیمد هم‌تعداد پیدا نشد','review',
+        [['وضعیت','بدون تطبیق تعداد دقیق؛ پیوند سند آیمد و رسید سپیدار انجام نشد'],
+         ['تعداد رسید سپیدار',r.receipt_qty??r.quantity??'نامشخص'],
+         ['قانون','ابتدا تعداد دقیق؛ سپس نام کالا، تاریخ و تأمین‌کننده']], 'stock');
+    }
+    const id='receipt:'+key;
     usedReceiptIds.add(key);
     if(close.has(parent))continue;
     const rows=saleByReceipt.get(key)||[],sum=rows.reduce((a,s)=>a+(Number(s.qty)||0),0);
@@ -98,7 +114,7 @@ function buildMihanGraph(report, stock, collapsed) {
        ['کد کالا',r.product_code],['شرح کالا',r.product_name||r.item_name],
        ['تعداد رسید',total],['جمع فروش تخصیص‌یافته',sum],['اختلاف تعداد',balance],
        ['تعداد ردیف فروش',rows.length],['دلیل پیشنهاد این سند آیمد',reason],
-       ['وضعیت اتصال','نامزد پیشنهادی؛ باید با سند اصلی کنترل شود']],parent,'candidate');
+       ['وضعیت اتصال',hasExactQty?'تعداد برابر؛ هویت کالا، تاریخ و سند باید کنترل شود':'تعداد برابر یافت نشد؛ بدون انتساب به سند آیمد']],parent,'candidate');
     if(close.has(id))continue;
     if(!rows.length) {
       add('sale:empty:'+key,'فروش تخصیص‌یافته پیدا نشد','review',
