@@ -7,46 +7,76 @@ function selectInboundByStock(report){
   if(inboundPlanCache.has(report))return inboundPlanCache.get(report);
   const source=new Map((report.inbound_documents||[]).map(x=>[String(x._id),x]));
   const links=report.inbound_by_stock||{};
-  const all=(report.stock||[]).filter(s=>Number(s.remaining)>0);
+  const roots=(report.stock||[]).filter(s=>Number(s.remaining)>0);
+  const receiptQtyByStock=new Map();
+  for(const row of report.allocation||[]){
+    const key=String(row.stock_id),n=Number(row.receipt_qty);
+    if(row.receipt_qty===null||row.receipt_qty===undefined||row.receipt_qty===''||!Number.isFinite(n)||n<=0)continue;
+    if(!receiptQtyByStock.has(key))receiptQtyByStock.set(key,new Set());
+    receiptQtyByStock.get(key).add(n);
+  }
   function options(stock){
-    const unique=new Map(),remaining=Number(stock.remaining);
+    const max=Number(stock.remaining),unique=new Map();
     for(const link of links[String(stock._id)]||[]){
-      const id=String(link.inbound_line_id||''),document=source.get(id)||{};
-      const distributed=Number(link.qty??document.qty);
-      // Direction is intentional: remaining <= IMED distribution quantity.
-      if(!id||!Number.isFinite(distributed)||distributed<remaining||document.approved===false)continue;
+      const id=String(link.inbound_line_id||''),doc=source.get(id)||{};
+      const qty=Number(link.qty??doc.qty);
+      // IMED distributed count must be EQUAL TO OR LESS THAN positive remaining.
+      if(!id||!Number.isFinite(qty)||qty<=0||qty>max||doc.approved===false)continue;
       const norm=v=>String(v||'').toLowerCase().replace(/ي/g,'ی').replace(/ك/g,'ک')
         .replace(/[^\p{L}\p{N}]+/gu,' ').trim();
-      const item=norm(document.product_name||link.product_name),stockName=norm(stock.item_name);
-      const sameName=!!item&&!!stockName&&(item===stockName||item.includes(stockName)||stockName.includes(item));
-      const sameSupplier=!!norm(document.issuer)&&norm(document.issuer)===norm(stock.issuer);
-      const score=(distributed===remaining?100:0)+(sameName?40:0)+
-        (sameSupplier?15:0)+(link.model_match===true?20:0)+(link.supplier_match===true?12:0)+
-        (String(stock.irc||'')===String(document.irc||link.irc||'')?25:0)+
-        (document.approved===true?10:0);
+      const name=norm(doc.product_name||link.product_name),ref=norm(stock.item_name);
+      const sameName=!!name&&!!ref&&(name===ref||name.includes(ref)||ref.includes(name));
+      const supplier=!!norm(doc.issuer)&&norm(doc.issuer)===norm(stock.issuer);
+      const receiptEqual=receiptQtyByStock.get(String(stock._id))?.has(qty)===true;
+      // Priority: exact triple equality > exact remaining > IMED-to-receipt equality;
+      // then item, model, supplier and historic approval evidence.
+      const score=(qty===max&&receiptEqual?10000:0)+(qty===max?2000:0)+
+        (receiptEqual?1200:0)+(sameName?100:0)+(supplier?40:0)+
+        (link.model_match===true?35:0)+(link.supplier_match===true?20:0)+
+        (String(stock.irc||'')===String(doc.irc||link.irc||'')?50:0)+
+        (doc.approved===true?15:0);
       if(!unique.has(id)||score>unique.get(id).score)
-        unique.set(id,{...link,inbound_line_id:id,qty:distributed,score});
+        unique.set(id,{...link,inbound_line_id:id,qty,score,receiptEqual});
     }
-    return [...unique.values()].sort((a,b)=>b.score-a.score||a.qty-b.qty);
+    return [...unique.values()].sort((a,b)=>b.score-a.score||b.qty-a.qty);
   }
-  const roots=all.map(stock=>({stock,candidates:options(stock)}));
-  // Scarce candidates first; exact quantities next. Never invent a source line.
-  roots.sort((a,b)=>a.candidates.length-b.candidates.length||
+  const ranked=roots.map(stock=>({stock,candidates:options(stock)}));
+  ranked.sort((a,b)=>a.candidates.length-b.candidates.length||
     Number(b.candidates.some(c=>c.qty===Number(b.stock.remaining)))-
     Number(a.candidates.some(c=>c.qty===Number(a.stock.remaining)))||
     Number(a.stock.remaining)-Number(b.stock.remaining));
-  const reserved=new Map(),chosen=new Map();
-  for(const {stock,candidates} of roots){
-    const remaining=Number(stock.remaining);
-    const pick=candidates.find(doc=>(doc.qty-(reserved.get(doc.inbound_line_id)||0))>=remaining);
-    if(pick){
-      reserved.set(pick.inbound_line_id,(reserved.get(pick.inbound_line_id)||0)+remaining);
-      chosen.set(String(stock._id),[pick]);
-    }else chosen.set(String(stock._id),[]);
+  const used=new Set(),reserved=new Map(),chosen=new Map();
+  for(const {stock,candidates} of ranked){
+    const max=Number(stock.remaining),free=candidates.filter(c=>!used.has(c.inbound_line_id));
+    const direct=free.find(c=>c.qty===max);
+    let picks=direct?[direct]:[];
+    if(!direct&&free.length){
+      // Bounded knapsack covers smaller IMED documents, without exceeding stock.
+      // One source distribution line cannot be selected for two separate roots.
+      let states=[{sum:0,score:0,ids:[]}];
+      for(const candidate of free.slice(0,60)){
+        const byTotal=new Map();
+        for(const old of states){
+          const alternatives=[old];
+          if(old.sum+candidate.qty<=max)alternatives.push({
+            sum:old.sum+candidate.qty,score:old.score+candidate.score,
+            ids:[...old.ids,candidate.inbound_line_id]});
+          for(const next of alternatives){
+            const previous=byTotal.get(next.sum);
+            if(!previous||next.score>previous.score)byTotal.set(next.sum,next);
+          }
+        }
+        states=[...byTotal.values()].sort((a,b)=>b.sum-a.sum||b.score-a.score).slice(0,200);
+      }
+      states.sort((a,b)=>b.sum-a.sum||b.score-a.score);
+      const ids=new Set(states[0]?.ids||[]);
+      picks=free.filter(c=>ids.has(c.inbound_line_id));
+    }
+    for(const c of picks){used.add(c.inbound_line_id);reserved.set(c.inbound_line_id,c.qty);}
+    chosen.set(String(stock._id),picks);
   }
-  const answer={chosen,source,reserved};
-  inboundPlanCache.set(report,answer);
-  return answer;
+  const result={chosen,source,reserved};
+  inboundPlanCache.set(report,result);return result;
 }
 function buildMihanGraph(report, stock, collapsed) {
   // Evidence graph: selected (green) means best local match, never IMED acceptance.
@@ -109,13 +139,13 @@ function buildMihanGraph(report, stock, collapsed) {
      ['تأمین‌کننده',stock.issuer],['تاریخ ورود',stock.entry_date],
      ['مانده فعلی',remaining],['تعداد سند آیمد منتخب',distributionTotal],
      ['تعداد اسناد منتخب',selected.length],['تعداد سندهای نامزد',links.size],
-     ['جمع فروش‌های پیشنهادی',salesTotal],['مبنای انتخاب','مانده انبار ≤ تعداد توزیع آیمد و ≤ تعداد رسید سپیدار؛ ثبت فروش حداکثر تا مانده'],
+     ['جمع فروش‌های پیشنهادی',salesTotal],['مبنای انتخاب','توزیع آیمد ≤ مانده انبار؛ رسید سپیدار ترجیحاً = توزیع آیمد؛ مجموع فروش ≤ مانده'],
      ['راهنمای رنگ سبز','مسیر دارای بهترین اتصال پیشنهادی چهار سطح؛ تأیید نهایی آیمد نیست']]);
   if(closed.has('stock'))return {elements,details,summary:{bestRoutes:0,alternatives:0,distributionTotal}};
   const docIndex=new Map(),usedByDoc=new Map(),receiptGroups=new Map(),structural=new Set();
   for(let i=0;i<docs.length;i++){
     const doc=docs[i],full=doc.full||{},number=qty(doc.qty??full.qty);
-    const valid=number!==null&&number>=remaining&&full.approved!==false;
+    const valid=number!==null&&number>0&&number<=remaining&&full.approved!==false;
     const selectedDocument=selectedIds.has(doc.inbound_line_id),id='inbound:'+i;
     docIndex.set(doc.inbound_line_id,i);
     const state=selectedDocument?'سند منتخب تخصیص':'جایگزین؛ در تخصیص فعلی انتخاب نشده';
@@ -126,7 +156,7 @@ function buildMihanGraph(report, stock, collapsed) {
        ['تأمین‌کننده',full.issuer],['تاریخ توزیع',full.distribution_date],
        ['تاریخ صدور',full.issue_date],['تعداد توزیع',number],
        ['فی ریالی',full.unit_price_rial],['IRC',full.irc],['وضعیت سند',full.status||doc.status],
-       ['موقعیت',state],['مانده ≤ تعداد سند آیمد',valid?'بله':'خیر']],
+       ['موقعیت',state],['توزیع آیمد ≤ مانده انبار',valid?'بله':'خیر']],
       'stock',selectedDocument?'candidate':'alternative');
   }
   // Receipt candidates are real source IDs; sales are real allocated lines only.
@@ -170,7 +200,7 @@ function buildMihanGraph(report, stock, collapsed) {
       else if(difference<=7)score+=3;
     }
     if(count!==null&&receiptCount!==null&&count>0&&receiptCount>0){
-      if(count===receiptCount){score+=28;criteria.push('تعداد دقیقاً برابر');}
+      if(count===receiptCount){score+=280;criteria.push('توزیع آیمد = رسید سپیدار');}
       else score+=12*Math.min(count,receiptCount)/Math.max(count,receiptCount);
     }
     return {score,criteria:criteria.length?criteria.join('، '):'بهترین تطبیق ترکیبی در داده‌های موجود'};
@@ -186,8 +216,8 @@ function buildMihanGraph(report, stock, collapsed) {
       const number=qty(doc.qty??doc.full?.qty);
       const free=number===null?null:number-(usedByDoc.get(i)||0);
       return {i,score:rank.score,criteria:rank.criteria,
-        allowed:doc.inbound_line_id!=='unresolved'&&number!==null&&number>=remaining&&
-          doc.full?.approved!==false&&receiptCount!==null&&receiptCount>=remaining,
+        allowed:doc.inbound_line_id!=='unresolved'&&number!==null&&number>0&&number<=remaining&&
+          doc.full?.approved!==false&&receiptCount!==null&&receiptCount>0&&receiptCount<=remaining,
         capacity:free!==null&&demand!==null&&demand>0&&demand<=free&&
           count>0&&count<=remaining&&usedStockSales+count<=remaining,
         exact:free!==null&&demand!==null&&demand===free,
@@ -207,7 +237,7 @@ function buildMihanGraph(report, stock, collapsed) {
     }
     if(matched){
       if(!receiptGroups.has(idx))receiptGroups.set(idx,[]);
-      receiptGroups.get(idx).push({key,saleCount:sales.length});
+      receiptGroups.get(idx).push({key,saleCount:sales.length,receiptQty:receiptCount});
     }
     const receiptId='receipt:'+key;
     if(!closed.has(parent)){
@@ -220,12 +250,14 @@ function buildMihanGraph(report, stock, collapsed) {
          ['کد کالا',receipt.product_code],['تعداد رسید',receiptCount],
          ['جمع فروش‌های متصل',count],
          ['اختلاف رسید و فروش',receiptCount===null?'نامشخص':receiptCount-count],
-         ['مانده انبار ≤ تعداد رسید',receiptCount!==null&&receiptCount>=remaining?'بله':'خیر یا نامشخص'],
-         ['مانده انبار ≤ تعداد سند آیمد منتخب',match?.i!==undefined&&
-           (qty(docs[match.i]?.qty??docs[match.i]?.full?.qty)||0)>=remaining?'بله':'خیر یا نامشخص'],
+         ['تعداد رسید ≤ مانده انبار',receiptCount!==null&&receiptCount<=remaining?'بله':'خیر یا نامشخص'],
+         ['توزیع آیمد = ورود سپیدار',match?.i!==undefined&&receiptCount!==null&&
+           qty(docs[match.i]?.qty??docs[match.i]?.full?.qty)===receiptCount?'برابر':'نابرابر یا نامشخص'],
+         ['توزیع آیمد ≤ مانده انبار',match?.i!==undefined&&
+           (qty(docs[match.i]?.qty??docs[match.i]?.full?.qty)||Infinity)<=remaining?'بله':'خیر یا نامشخص'],
          ['توضیح انتخاب',match?.criteria||'فاقد شاهد کامل'],
          ['امتیاز تطبیق',match?.score??0],
-         ['وضعیت',matched?'نامزد مسیر منتخب؛ سبز فقط پس از برابری جمع توزیع و فروش':
+         ['وضعیت',matched?'نامزد مسیر منتخب؛ سبز فقط پس از تطبیق توزیع، رسید و جمع فروش':
            'مسیر جایگزین/ناقص؛ نیازمند بررسی تعداد و اسناد']],
         parent,winner?'candidate':'alternative');
       if(!closed.has(receiptId)){
@@ -263,15 +295,17 @@ function buildMihanGraph(report, stock, collapsed) {
       assigned=usedByDoc.get(i)||0,delta=distribution===null?null:distribution-assigned;
     details[node].fields.push(['مجموع فروش/تخصیص زیرشاخه',assigned],
       ['اختلاف تعداد سند توزیع با فروش',delta===null?'نامشخص':delta],
-      ['کنترل ظرفیت سند',distribution!==null&&distribution>=remaining&&assigned<=remaining?
+      ['کنترل ظرفیت سند',distribution!==null&&distribution>0&&distribution<=remaining&&assigned<=distribution?
         'مجاز':'بیش از سقف یا نامشخص'],
-      ['راهنما','الزامی نیست تعداد کل سند آیمد برابر فروش همین کد انبار باشد']);
+      ['راهنما','بهترین مسیر: توزیع آیمد = رسید سپیدار = مجموع فروش زیرشاخه؛ توزیع می‌تواند کمتر از مانده باشد']);
     const datum=elements.find(x=>x.group==='nodes'&&x.data.id===node);
     if(datum)datum.data.label+='\nفروش '+fmt(assigned);
-    // Green paths use the remaining-stock ceiling on the selected IMED
-    // distribution and Sepidar receipt, not equality with original invoice totals.
+    // Green means matching positive IMED distribution, Sepidar receipt and allocated sale totals; IMED may be below remaining.
+    const matchedReceipts=receiptGroups.get(i)||[];
+    const fullReceipts=matchedReceipts.reduce((sum,x)=>sum+(Number(x.receiptQty)||0),0);
     const balanced=selectedIds.has(doc.inbound_line_id)&&distribution!==null&&
-      distribution>=remaining&&assigned>0&&assigned<=remaining;
+      distribution>0&&distribution<=remaining&&assigned===distribution&&
+      fullReceipts===distribution&&matchedReceipts.every(x=>x.receiptQty>0&&x.receiptQty<=remaining);
     if(balanced){
       if(datum)datum.classes='best';
       const connecting=elements.find(x=>x.group==='edges'&&x.data.source==='stock'&&x.data.target===node);
@@ -652,15 +686,15 @@ function auditStockGraph(data,stock,graph){
   const remaining=Number(stock.remaining),selectedTotal=inbounds.reduce((n,d)=>n+Number(d.qty||0),0);
   const allocationTotal=allocations.reduce((n,d)=>n+Number(d.qty||0),0);
   if(!(remaining>0))noteRoot('موجودی','فقط کدهای با مانده مثبت باید نمایش داده شوند.');
-  if(!inbounds.length)noteRoot('سند آیمد','سند توزیع با تعداد برابر یا بیشتر از مانده پیدا نشده است.');
-  if(inbounds.some(x=>Number(x.qty)<remaining))noteRoot('سند آیمد','تعداد سند توزیع از مانده انبار کمتر است.');
+  if(!inbounds.length)noteRoot('سند آیمد','سند توزیع با تعداد مثبت و برابر یا کمتر از مانده پیدا نشده است.');
+  if(inbounds.some(x=>Number(x.qty)>remaining))noteRoot('سند آیمد','تعداد سند توزیع از مانده انبار بیشتر است.');
   if(allocationTotal>remaining)noteRoot('سقف موجودی','جمع تخصیص فروش از مانده انبار بیشتر است.');
-  // Source distribution is often greater than the remaining balance; that is valid.
+  // An IMED distribution smaller than remaining stock is valid; source quantity is never inflated.
   for(let i=0;i<inbounds.length;i++){
     const link=inbounds[i],id='inbound:'+i,doc=data.inbound_documents?.find(x=>String(x._id)===String(link.inbound_line_id))||{};
     const quantity=Number(link.qty??doc.qty),details=graph.details[id]?.fields||[];
     const mismatch=details.find(x=>x[0]==='اختلاف تعداد سند توزیع با فروش');
-    if(!(quantity>=remaining))note(id,'تعداد سند آیمد','تعداد سند آیمد از مانده انبار کمتر است.');
+    if(!(quantity>0&&quantity<=remaining))note(id,'تعداد سند آیمد','تعداد سند آیمد باید مثبت و برابر یا کمتر از مانده باشد.');
     if(mismatch&&Number(mismatch[1])<0)
       note(id,'سقف سند آیمد','تعداد فروش از تعداد سند توزیع بیشتر است.');
     if(doc.approved===false)note(id,'وضعیت سند','سند آیمد به عنوان تأییدشده در داده‌ها ثبت نشده است.');
@@ -676,8 +710,8 @@ function auditStockGraph(data,stock,graph){
       const receipt=Number(fields['تعداد رسید']),sold=Number(fields['جمع فروش‌های متصل']);
       if(!Number.isFinite(receipt)||receipt<=0)
         note(id,'تعداد رسید','تعداد واقعی رسید سپیدار نامشخص است.');
-      else if(receipt<remaining)
-        note(id,'تعداد رسید','تعداد رسید سپیدار از مانده انبار کمتر است.');
+      else if(receipt>remaining)
+        note(id,'تعداد رسید','تعداد رسید سپیدار از مانده انبار بیشتر است.');
       if(Number.isFinite(receipt)&&receipt>0&&sold>receipt)
         note(id,'سقف رسید','جمع فروش بیشتر از تعداد واقعی رسید سپیدار است.');
     }
