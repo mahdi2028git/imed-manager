@@ -1,79 +1,955 @@
 (()=>{'use strict';
-function buildMihanGraph(report, stock, collapsed) {
-  const els=[], details={}, ids=new Set(), close=collapsed||new Set();
-  function add(id,label,kind,fields,parent,edgeClass='candidate'){
-    if(ids.has(id))return id;
-    ids.add(id); details[id]={label,kind,fields};
-    els.push({group:'nodes',data:{id,label,kind}});
-    if(parent)els.push({group:'edges',data:{id:'edge:'+id,source:parent,target:id},classes:edgeClass});
-    return id;
+
+// Allocate IMED distribution documents across ALL positive stock codes, not just
+// the currently viewed one. One IMED source line cannot be reused in two roots.
+const inboundPlanCache=new WeakMap();
+// Select as many REAL Sepidar sale lines as can fit an IMED/receipt target.
+// An exact subset (including several different invoices) wins. Never invent
+// quantities, split a source line without evidence, or reuse its source row.
+function chooseSaleInvoices(rows,target){
+  const max=Number(target);
+  if(!Number.isSafeInteger(max)||max<=0)return {chosen:[],total:0,remaining:max,unselected:rows||[],duplicateCount:0,complete:false};
+  const seen=new Set(),items=[],invalid=[];
+  let duplicateCount=0;
+  for(const row of rows||[]){
+    const amount=Number(row.qty);
+    if(!Number.isSafeInteger(amount)||amount<=0){invalid.push(row);continue;}
+    const sourceId=row.sale_line_id??row.source_line_id??row._id;
+    if(sourceId!==undefined&&sourceId!==null&&String(sourceId).trim()){
+      const key=String(sourceId).trim();
+      if(seen.has(key)){duplicateCount++;invalid.push(row);continue;}
+      seen.add(key);
+    }
+    items.push(row);
   }
-  const fmt=v=>v===undefined||v===null||v===''?'نامشخص':String(v);
-  const root='stock', stockId=String(stock._id);
-  const sales=(report.allocation||[]).filter(x=>String(x.stock_id)===stockId);
-  const inbound=(report.inbound_by_stock||{})[stock._id]||[];
-  const inboundFull=new Map((report.inbound_documents||[]).map(x=>[String(x._id),x]));
-  const receipts=new Map();
-  if(stock.receipt){const r=stock.receipt;receipts.set(String(r.receipt_id||r._id||r.purchase_no),r);}
-  for(const r of stock.candidate_receipt_ids||[])if(!receipts.has(String(r)))receipts.set(String(r),{receipt_id:r});
-  for(const s of sales){if(!s.receipt_id&&!s.purchase_no)continue;const id=String(s.receipt_id||[s.purchase_no,s.purchase_date].join('|'));receipts.set(id,{...receipts.get(id),receipt_id:s.receipt_id||id,purchase_no:s.purchase_no||receipts.get(id)?.purchase_no,purchase_date:s.purchase_date||receipts.get(id)?.purchase_date});}
-  add(root,'انبار مجازی\n'+fmt(stock.inventory_code)+'\nمانده '+fmt(stock.remaining),Number(stock.allocated)>0?(Number(stock.projected_remaining)===0?'stockzero':'stock'):'review',[
-    ['کد انبار مجازی',stock.inventory_code],['کالا',stock.item_name],['IRC',stock.irc],['صادرکننده',stock.issuer],['تاریخ ورود',stock.entry_date],['باقیمانده فعلی',stock.remaining],['تخصیص پیشنهادی',stock.allocated],['مانده پیشنهادی',stock.projected_remaining],['وضعیت','پیش‌بررسی؛ تأیید زنده انجام نشده']]);
-  if(close.has(root))return {elements:els,details};
-  const inboundGroup=add('group:inbound','اسناد دریافتی آیمد\n'+inbound.length+' ردیف','group',[['تعداد ردیف',inbound.length],['ارتباط','نامزد بررسی؛ پیوند قطعی با رسید سپیدار اثبات نشده']],root);
-  if(!close.has(inboundGroup))inbound.forEach((x,i)=>{
-    const f=inboundFull.get(String(x.inbound_line_id))||{};
-    add('inbound:'+i,'سند دریافتی\n'+fmt(x.document_no||f.document_no)+'\nتعداد '+fmt(x.qty??f.qty),'inbound',[
-      ['شماره سند',x.document_no||f.document_no],['کالا',f.product_name],['تاریخ توزیع',f.distribution_date],['تعداد',x.qty??f.qty],['فی ریالی',f.unit_price_rial],['صادرکننده',f.issuer],['وضعیت ارتباط','پیشنهادی؛ تأیید قطعی نشده']],inboundGroup);
-  });
-  const receiptGroup=add('group:receipts','رسیدهای سپیدار\n'+receipts.size+' رسید','group',[['تعداد',receipts.size],['ارتباط','رسیدهای نامزد و رسیدهای مسیر تخصیص پیشنهادی']],root);
-  const grouped=new Map();const independent=[];
-  for(const s of sales){const key=String(s.receipt_id||[s.purchase_no,s.purchase_date].join('|'));if(receipts.has(key)){if(!grouped.has(key))grouped.set(key,[]);grouped.get(key).push(s);}else independent.push(s);}
-  let saleIndex=0;
-  const saleNode=(s,parent)=>add('sale:'+saleIndex++,'فروش '+fmt(s.invoice_no)+'\nتعداد '+fmt(s.qty),'sale',[
-    ['شماره فاکتور',s.invoice_no],['تاریخ',s.invoice_date],['خریدار',s.customer],['کد گیرنده',s.receiver_code],['تعداد تخصیص پیشنهادی',s.qty],['فی ریالی',s.unit_price_rial],['شناسه ردیف فروش',s.sale_line_id],['وضعیت',s.live_validation||'تأیید زنده نشده']],parent,'proposed');
-  if(!close.has(receiptGroup)){let i=0;for(const [key,r] of receipts){const id='receipt:'+key, rows=grouped.get(key)||[];add(id,'رسید '+fmt(r.purchase_no||r.receipt_id||key)+'\n'+rows.length+' فروش','receipt',[
-      ['شماره رسید / خرید',r.purchase_no],['تاریخ',r.purchase_date],['کد کالا',r.product_code],['شناسه رسید',r.receipt_id||r._id||key],['تعداد ردیف فروش پیشنهادی',rows.length]],receiptGroup,rows.length?'proposed':'candidate');
-      if(!close.has(id))rows.forEach(s=>saleNode(s,id));i++;}}
-  // The invoice/receipt association is only drawn for rows that provide it explicitly.
-  const direct=add('group:sales','فروش بدون رسید مشخص\n'+independent.length+' ردیف','group',[['ردیف فروش بدون رسید مشخص',independent.length],['وضعیت','ارتباط قطعی با رسید مشخص نیست']],root);
-  if(!close.has(direct))independent.forEach(s=>saleNode(s,direct));
+  items.sort((a,b)=>String(a.invoice_date||'').localeCompare(String(b.invoice_date||''))||
+    String(a.invoice_no||'').localeCompare(String(b.invoice_no||'')));
+  const entire=items.reduce((n,x)=>n+x.qty,0);
+  if(entire<=max)return {chosen:items,total:entire,remaining:max-entire,unselected:invalid,
+    duplicateCount,complete:entire===max,limited:false};
+  const single=items.find(x=>x.qty===max);
+  if(single)return {chosen:[single],total:max,remaining:0,
+    unselected:items.filter(x=>x!==single).concat(invalid),duplicateCount,complete:true,limited:false};
+  // Bounded dynamic subset-sum search. Best achievable integer sum not above cap.
+  // All candidates are inspected, even when the frontier is compacted.
+  const frontier=new Map([[0,[]]]);let limited=false;
+  for(let i=0;i<items.length;i++){
+    const amount=items[i].qty;
+    if(amount>max)continue;
+    for(const [sum,picked] of [...frontier.entries()]){
+      const next=sum+amount;
+      if(next>max||frontier.has(next))continue;
+      frontier.set(next,[...picked,i]);
+    }
+    if(frontier.has(max))break;
+    if(frontier.size>6000){
+      limited=true;
+      const top=[...frontier].sort((a,b)=>b[0]-a[0]);
+      frontier.clear();
+      // Keep the best totals as well as some low totals for later combinations.
+      for(const [sum,ids] of top.slice(0,4500))frontier.set(sum,ids);
+      for(const [sum,ids] of top.slice(-1500))frontier.set(sum,ids);
+    }
+  }
+  const best=Math.max(...frontier.keys());
+  const indexes=new Set(frontier.get(best)||[]);
+  const chosen=items.filter((_,i)=>indexes.has(i));
+  return {chosen,total:best,remaining:max-best,
+    unselected:items.filter((_,i)=>!indexes.has(i)).concat(invalid),
+    duplicateCount,complete:best===max,limited};
+}
+
+function selectInboundByStock(report){
+  if(inboundPlanCache.has(report))return inboundPlanCache.get(report);
+  const source=new Map((report.inbound_documents||[]).map(x=>[String(x._id),x]));
+  const links=report.inbound_by_stock||{};
+  const roots=(report.stock||[]).filter(s=>Number(s.remaining)>0);
+  const receiptQtyByStock=new Map(),perfectQtyByStock=new Map(),saleGroups=new Map();
+  const stockLookup=new Map((report.stock||[]).map(s=>[String(s._id),s]));
+  for(const row of report.allocation||[]){
+    const key=String(row.stock_id),receiptKey=String(row.receipt_id||[row.purchase_no,row.purchase_date].filter(Boolean).join('|'));
+    const stockReceipt=stockLookup.get(key)?.receipt;
+    const sourceReceiptId=String(stockReceipt?.rid||stockReceipt?.receipt_id||stockReceipt?._id||'');
+    const receiptQuantity=row.receipt_qty??(receiptKey===sourceReceiptId?
+      (stockReceipt?.reserved_initial??stockReceipt?.receipt_qty):null);
+    const n=Number(receiptQuantity),sale=Number(row.qty);
+    if(!receiptKey||receiptQuantity===null||receiptQuantity===undefined||receiptQuantity===''||!Number.isFinite(n)||n<=0)continue;
+    if(!receiptQtyByStock.has(key))receiptQtyByStock.set(key,new Set());
+    receiptQtyByStock.get(key).add(n);
+    if(!Number.isFinite(sale)||sale<=0)continue;
+    if(!saleGroups.has(key))saleGroups.set(key,new Map());
+    const group=saleGroups.get(key),prev=group.get(receiptKey);
+    group.set(receiptKey,{receipt:n,sales:[...(prev?.sales||[]),row]});
+  }
+  for(const [key,groups] of saleGroups){
+    const cap=Number(stockLookup.get(key)?.remaining||0);
+    const exactReceipts=[...groups.values()].filter(g=>chooseSaleInvoices(g.sales,g.receipt).complete);
+    // A single IMED distribution can map to several Sepidar inbound receipts;
+    // each receipt in turn may contain multiple sales invoices.
+    let totals=new Set([0]);
+    for(const receipt of exactReceipts){
+      const next=new Set(totals);
+      for(const n of totals){
+        const total=n+receipt.receipt;
+        if(total>0&&total<=cap)next.add(total);
+      }
+      totals=next;
+    }
+    totals.delete(0);
+    perfectQtyByStock.set(key,totals);
+  }
+  function options(stock){
+    const max=Number(stock.remaining),unique=new Map();
+    for(const link of links[String(stock._id)]||[]){
+      const id=String(link.inbound_line_id||''),doc=source.get(id)||{};
+      const qty=Number(link.qty??doc.qty);
+      // IMED distributed count must be EQUAL TO OR LESS THAN positive remaining.
+      if(!id||!Number.isFinite(qty)||qty<=0||qty>max||doc.approved===false)continue;
+      const norm=v=>String(v||'').toLowerCase().replace(/ي/g,'ی').replace(/ك/g,'ک')
+        .replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+      const name=norm(doc.product_name||link.product_name),ref=norm(stock.item_name);
+      const sameName=!!name&&!!ref&&(name===ref||name.includes(ref)||ref.includes(name));
+      const supplier=!!norm(doc.issuer)&&norm(doc.issuer)===norm(stock.issuer);
+      const receiptEqual=receiptQtyByStock.get(String(stock._id))?.has(qty)===true;
+      const fourEqual=qty===max&&perfectQtyByStock.get(String(stock._id))?.has(qty)===true;
+      // First priority: stock = IMED = Sepidar receipt = sum of sales.
+      // Smaller IMED distributions remain valid when source totals reconcile.
+      const score=(fourEqual?50000:0)+(qty===max&&receiptEqual?10000:0)+
+        (qty===max?2000:0)+(receiptEqual?1200:0)+(sameName?100:0)+(supplier?40:0)+
+        (link.model_match===true?35:0)+(link.supplier_match===true?20:0)+
+        (String(stock.irc||'')===String(doc.irc||link.irc||'')?50:0)+
+        (doc.approved===true?15:0);
+      if(!unique.has(id)||score>unique.get(id).score)
+        unique.set(id,{...link,inbound_line_id:id,qty,score,receiptEqual,fourEqual});
+    }
+    return [...unique.values()].sort((a,b)=>b.score-a.score||b.qty-a.qty);
+  }
+  const ranked=roots.map(stock=>({stock,candidates:options(stock)}));
+  ranked.sort((a,b)=>a.candidates.length-b.candidates.length||
+    Number(b.candidates.some(c=>c.qty===Number(b.stock.remaining)))-
+    Number(a.candidates.some(c=>c.qty===Number(a.stock.remaining)))||
+    Number(a.stock.remaining)-Number(b.stock.remaining));
+  const used=new Set(),reserved=new Map(),chosen=new Map();
+  for(const {stock,candidates} of ranked){
+    const max=Number(stock.remaining),free=candidates.filter(c=>!used.has(c.inbound_line_id));
+    const direct=free.find(c=>c.qty===max);
+    let picks=direct?[direct]:[];
+    if(!direct&&free.length){
+      // Bounded knapsack covers smaller IMED documents, without exceeding stock.
+      // One source distribution line cannot be selected for two separate roots.
+      let states=[{sum:0,score:0,ids:[]}];
+      for(const candidate of free.slice(0,60)){
+        const byTotal=new Map();
+        for(const old of states){
+          const alternatives=[old];
+          if(old.sum+candidate.qty<=max)alternatives.push({
+            sum:old.sum+candidate.qty,score:old.score+candidate.score,
+            ids:[...old.ids,candidate.inbound_line_id]});
+          for(const next of alternatives){
+            const previous=byTotal.get(next.sum);
+            if(!previous||next.score>previous.score)byTotal.set(next.sum,next);
+          }
+        }
+        states=[...byTotal.values()].sort((a,b)=>b.sum-a.sum||b.score-a.score).slice(0,200);
+      }
+      states.sort((a,b)=>b.sum-a.sum||b.score-a.score);
+      const ids=new Set(states[0]?.ids||[]);
+      picks=free.filter(c=>ids.has(c.inbound_line_id));
+    }
+    for(const c of picks){used.add(c.inbound_line_id);reserved.set(c.inbound_line_id,c.qty);}
+    chosen.set(String(stock._id),picks);
+  }
+  const result={chosen,source,reserved};
+  inboundPlanCache.set(report,result);return result;
+}
+function buildMihanGraph(report, stock, collapsed) {
+  // Evidence graph: selected (green) means best local match, never IMED acceptance.
+  // Preserve all alternative IMED documents and all actual sales, even when a
+  // complete four-level path has not yet been reconciled.
+  const elements=[],details={},ids=new Set(),closed=collapsed||new Set();
+  const fmt=v=>v===null||v===undefined||v===''?'نامشخص':String(v);
+  const qty=v=>v===null||v===undefined||v===''?null:Number.isFinite(Number(v))?Number(v):null;
+  const normalized=v=>String(v??'').toLowerCase().replace(/ي/g,'ی').replace(/ك/g,'ک')
+    .replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+  const similarity=(a,b)=>{
+    const x=normalized(a),y=normalized(b);
+    if(!x||!y)return 0;
+    if(x===y)return 1;
+    if(x.length>5&&y.includes(x)||y.length>5&&x.includes(y))return .9;
+    const A=new Set(x.split(' ').filter(t=>t.length>1)),
+          B=new Set(y.split(' ').filter(t=>t.length>1));
+    return [...A].filter(t=>B.has(t)).length/Math.max(1,new Set([...A,...B]).size);
+  };
+  const day=s=>{
+    const m=String(s||'').match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/);
+    if(!m)return null;
+    const y=+m[1],mon=+m[2],d=+m[3];
+    if(mon<1||mon>12||d<1||d>31)return null;
+    return (y-1300)*366+(mon<=6?(mon-1)*31:(mon-1)*30+6)+d;
+  };
+  const add=(id,label,kind,fields,parent,classes='candidate')=>{
+    if(ids.has(id))return id;
+    ids.add(id);details[id]={label,kind,fields};
+    elements.push({group:'nodes',data:{id,label,kind},classes:classes==='best'?'best':classes==='alternative'?'alternative':''});
+    if(parent)elements.push({group:'edges',data:{id:'edge:'+id,source:parent,target:id},classes});
+    return id;
+  };
+  const edge=(source,target,classes)=>{
+    const id='edge:alt:'+source+':'+target;
+    if(!ids.has(id)){ids.add(id);elements.push({group:'edges',data:{id,source,target},classes});}
+  };
+  const stockId=String(stock._id),remaining=Number(stock.remaining);
+  const plan=selectInboundByStock(report),selected=plan.chosen.get(stockId)||[];
+  const selectedIds=new Set(selected.map(x=>String(x.inbound_line_id)));
+  const source=plan.source,rawLinks=(report.inbound_by_stock||{})[stockId]||[];
+  const links=new Map();
+  for(const link of [...selected,...rawLinks]){
+    const id=String(link.inbound_line_id||'');
+    if(!id)continue;
+    const full=source.get(id)||{};
+    const count=qty(link.qty??full.qty);
+    const previously=links.get(id);
+    if(!previously||(!previously.document_no&&link.document_no))
+      links.set(id,{...link,inbound_line_id:id,qty:count,full});
+  }
+  const docs=[...selected.map(x=>links.get(String(x.inbound_line_id))||{...x,full:source.get(String(x.inbound_line_id))||{}}),
+    ...[...links.values()].filter(x=>!selectedIds.has(x.inbound_line_id))];
+  if(!docs.length)docs.push({inbound_line_id:'unresolved',document_no:'سند آیمد یافت نشد',qty:null,full:{}});
+  const allocations=(report.allocation||[]).filter(x=>String(x.stock_id)===stockId);
+  const salesTotal=allocations.reduce((n,a)=>n+(Number(a.qty)||0),0);
+  const distributionTotal=selected.reduce((n,x)=>n+(Number(x.qty)||0),0);
+  add('stock','انبار مجازی\n'+fmt(stock.inventory_code)+'\nمانده '+fmt(remaining),'stock',
+    [['کد انبار',stock.inventory_code],['IRC',stock.irc],['نام کالا',stock.item_name],
+     ['تأمین‌کننده',stock.issuer],['تاریخ ورود',stock.entry_date],
+     ['مانده فعلی',remaining],['تعداد سند آیمد منتخب',distributionTotal],
+     ['تعداد اسناد منتخب',selected.length],['تعداد سندهای نامزد',links.size],
+     ['جمع فروش‌های پیشنهادی',salesTotal],['مبنای انتخاب',
+       'اولویت اول: مانده = توزیع آیمد = مجموع رسید(های) سپیدار = مجموع فروش(های) واقعی؛ سپس مسیرهای کوچکتر با برابری مجموع‌ها'],
+     ['راهنمای رنگ سبز','مسیر دارای بهترین اتصال پیشنهادی چهار سطح؛ تأیید نهایی آیمد نیست']]);
+  if(closed.has('stock'))return {elements,details,summary:{bestRoutes:0,alternatives:0,distributionTotal}};
+  const docIndex=new Map(),usedByDoc=new Map(),usedReceiptByDoc=new Map(),
+    receiptGroups=new Map(),structural=new Set(),takenSaleSourceIds=new Set();
+  for(let i=0;i<docs.length;i++){
+    const doc=docs[i],full=doc.full||{},number=qty(doc.qty??full.qty);
+    const valid=number!==null&&number>0&&number<=remaining&&full.approved!==false;
+    const selectedDocument=selectedIds.has(doc.inbound_line_id),id='inbound:'+i;
+    docIndex.set(doc.inbound_line_id,i);
+    const state=selectedDocument?'سند منتخب تخصیص':'جایگزین؛ در تخصیص فعلی انتخاب نشده';
+    add(id,'سند آیمد\n'+fmt(doc.document_no||full.document_no)+'\nتعداد '+fmt(number),
+      selectedDocument?'inbound':'review',
+      [['شماره سند',doc.document_no||full.document_no],['شناسه ردیف',doc.inbound_line_id],
+       ['نام کالا',full.product_name],['مدل',full.model],['برند/شرکت',full.legal_company],
+       ['تأمین‌کننده',full.issuer],['تاریخ توزیع',full.distribution_date],
+       ['تاریخ صدور',full.issue_date],['تعداد توزیع',number],
+       ['فی ریالی',full.unit_price_rial],['IRC',full.irc],['وضعیت سند',full.status||doc.status],
+       ['موقعیت',state],['توزیع آیمد ≤ مانده انبار',valid?'بله':'خیر']],
+      'stock','alternative');
+  }
+  // Receipt candidates are real source IDs; sales are real allocated lines only.
+  const receipts=new Map(),salesByReceipt=new Map(),unlinked=[];
+  const putReceipt=(key,info)=>{
+    if(!key)return;
+    receipts.set(String(key),{...(receipts.get(String(key))||{}),...info,receipt_id:String(key)});
+  };
+  if(stock.receipt){
+    const receipt=stock.receipt,key=receipt.receipt_id||receipt.rid||receipt._id||receipt.purchase_no;
+    putReceipt(key,{...receipt,purchase_no:receipt.purchase_no||receipt.doc?.[2],
+      purchase_date:receipt.purchase_date||receipt.doc?.[1]});
+  }
+  for(const key of stock.candidate_receipt_ids||[])putReceipt(key,{});
+  for(const sale of allocations){
+    const key=String(sale.receipt_id||[sale.purchase_no,sale.purchase_date].filter(Boolean).join('|'));
+    if(!key){unlinked.push(sale);continue;}
+    putReceipt(key,{purchase_no:sale.purchase_no,purchase_date:sale.purchase_date,
+      product_code:sale.product_code,product_name:sale.product_name,receipt_qty:sale.receipt_qty});
+    if(!salesByReceipt.has(key))salesByReceipt.set(key,[]);
+    salesByReceipt.get(key).push(sale);
+  }
+  function scoreReceipt(receipt,doc){
+    const full=doc.full||{};
+    const count=qty(doc.qty??full.qty);
+    const receiptCount=qty(receipt.receipt_qty??receipt.quantity??receipt.reserved_initial);
+    let score=0,criteria=[];
+    const item=Math.max(similarity(full.product_name,receipt.product_name||receipt.item_name),
+      similarity(stock.item_name,receipt.product_name||receipt.item_name));
+    score+=40*item;if(item>=.5)criteria.push('شرح کالا');
+    const model=similarity(full.model||full.distinction,receipt.product_name||receipt.item_name);
+    score+=18*model;if(model>=.55)criteria.push('مدل/ویژگی');
+    const supplier=similarity(full.issuer||stock.issuer,
+      receipt.supplier||receipt.counterparty||receipt.doc?.[0]);
+    score+=12*supplier;if(supplier>=.55)criteria.push('تأمین‌کننده');
+    const imed=day(full.distribution_date||full.issue_date),
+      sep=day(receipt.purchase_date||receipt.date||receipt.doc?.[1]);
+    if(imed!==null&&sep!==null){
+      const difference=Math.abs(imed-sep);
+      if(difference<=2){score+=20-(difference*4);criteria.push('تاریخ ±۲ روز');}
+      else if(difference<=7)score+=3;
+    }
+    if(count!==null&&receiptCount!==null&&count>0&&receiptCount>0){
+      if(count===receiptCount){score+=280;criteria.push('توزیع آیمد = رسید سپیدار');}
+      else score+=12*Math.min(count,receiptCount)/Math.max(count,receiptCount);
+    }
+    return {score,criteria:criteria.length?criteria.join('، '):'بهترین تطبیق ترکیبی در داده‌های موجود'};
+  }
+  let bestRoutes=0,perfectRoutes=0,alternativePaths=0,usedStockSales=0,selectedSalesTotal=0;
+  for(const [key,receipt] of receipts){
+    const sales=salesByReceipt.get(key)||[],
+      allSalesTotal=sales.reduce((n,s)=>n+(Number(s.qty)||0),0),
+      receiptCount=qty(receipt.receipt_qty??receipt.quantity??receipt.reserved_initial);
+    const newSales=sales.filter(x=>{
+      const id=x.sale_line_id??x.source_line_id??x._id;
+      return id===null||id===undefined||!takenSaleSourceIds.has(String(id));
+    });
+    const candidates=docs.map((doc,i)=>{
+      const rank=scoreReceipt(receipt,doc);
+      const number=qty(doc.qty??doc.full?.qty);
+      // Reserve original receipt quantity, not only sales, to prevent several
+      // receipts from oversubscribing the one underlying IMED document.
+      const free=number===null?null:number-(usedReceiptByDoc.get(i)||0);
+      const target=free===null||receiptCount===null?0:Math.min(
+        free,receiptCount,remaining-usedStockSales);
+      const subset=chooseSaleInvoices(newSales,target);
+      const exactReceipt=number!==null&&receiptCount!==null&&number===receiptCount;
+      const fourEqual=exactReceipt&&number===remaining&&subset.complete;
+      const tripleEqual=exactReceipt&&subset.complete;
+      return {i,score:rank.score,criteria:rank.criteria,subset,
+        allowed:doc.inbound_line_id!=='unresolved'&&number!==null&&number>0&&number<=remaining&&
+          doc.full?.approved!==false&&receiptCount!==null&&receiptCount>0&&receiptCount<=remaining,
+        capacity:free!==null&&free>=receiptCount&&subset.total>0&&
+          subset.total<=receiptCount&&usedStockSales+subset.total<=remaining,
+        fourEqual,tripleEqual,exact:subset.complete,
+        selected:selectedIds.has(doc.inbound_line_id)};
+    }).sort((a,b)=>Number(b.selected&&b.allowed&&b.capacity&&b.fourEqual)-
+        Number(a.selected&&a.allowed&&a.capacity&&a.fourEqual)||
+      Number(b.selected&&b.allowed&&b.capacity&&b.tripleEqual)-
+        Number(a.selected&&a.allowed&&a.capacity&&a.tripleEqual)||
+      Number(b.selected&&b.allowed&&b.capacity)-
+        Number(a.selected&&a.allowed&&a.capacity)||
+      Number(b.exact&&b.selected)-Number(a.exact&&a.selected)||
+      (b.subset?.total||0)-(a.subset?.total||0)||
+      b.score-a.score||a.i-b.i);
+    const winner=candidates.find(c=>c.selected&&c.allowed&&c.capacity)||null;
+    const fallback=candidates.find(c=>c.allowed&&c.capacity)||candidates[0]||null;
+    const match=winner||fallback;
+    const chosenSales=winner?.subset?.chosen||[],chosenSet=new Set(chosenSales),
+      count=winner?.subset?.total||0;
+    const idx=match?.i??0,parent='inbound:'+idx,hasRealSale=chosenSales.length>0&&count>0;
+    const matched=!!winner&&hasRealSale;
+    if(winner){
+      usedByDoc.set(idx,(usedByDoc.get(idx)||0)+count);
+      usedReceiptByDoc.set(idx,(usedReceiptByDoc.get(idx)||0)+receiptCount);
+      for(const sale of chosenSales){
+        const id=sale.sale_line_id??sale.source_line_id??sale._id;
+        if(id!==null&&id!==undefined)takenSaleSourceIds.add(String(id));
+      }
+      usedStockSales+=count;
+      selectedSalesTotal+=count;
+    }
+    if(matched){
+      if(!receiptGroups.has(idx))receiptGroups.set(idx,[]);
+      receiptGroups.get(idx).push({key,saleIndices:sales.flatMap((x,i)=>chosenSet.has(x)?[i]:[]),
+        saleCount:chosenSales.length,receiptQty:receiptCount});
+    }
+    const receiptId='receipt:'+key;
+    if(!closed.has(parent)){
+      structural.add(idx);
+      add(receiptId,'رسید سپیدار '+fmt(receipt.purchase_no||receipt.doc?.[2]||key)+
+        '\nتعداد دریافتی: '+fmt(receiptCount)+
+        '\nجمع فروش: '+fmt(count)+
+        '\nمانده رسید: '+(receiptCount===null?'نامشخص':fmt(receiptCount-count)),'receipt',
+        [['شماره رسید',receipt.purchase_no||receipt.doc?.[2]||key],
+         ['تاریخ رسید سپیدار',receipt.purchase_date||receipt.doc?.[1]],
+         ['شرح کالا',receipt.product_name||receipt.item_name],
+         ['کد کالا',receipt.product_code],['تعداد دریافتی واقعی سپیدار',receiptCount],
+         ['تعداد رسید',receiptCount],
+         ['جمع فروش‌های متصل',count],
+         ['جمع کل فروش‌های نامزد',allSalesTotal],
+         ['تعداد ردیف فروش منتخب',chosenSales.length],
+         ['تعداد ردیف فروش کنارگذاشته‌شده',sales.length-chosenSales.length],
+         ['مانده رسید پس از فروش منتخب',receiptCount===null?'نامشخص':receiptCount-count],
+         ['تعداد ردیف تکراری',winner?.subset?.duplicateCount||0],
+         ['جستجوی محدود احتمالی',winner?.subset?.limited?'بله؛ نیازمند محاسبه دقیق‌تر':'خیر'],
+         ['اختلاف رسید و فروش',receiptCount===null?'نامشخص':receiptCount-count],
+         ['تعداد رسید ≤ مانده انبار',receiptCount!==null&&receiptCount<=remaining?'بله':'خیر یا نامشخص'],
+         ['توزیع آیمد = ورود سپیدار',match?.i!==undefined&&receiptCount!==null&&
+           qty(docs[match.i]?.qty??docs[match.i]?.full?.qty)===receiptCount?'برابر':'نابرابر یا نامشخص'],
+         ['توزیع آیمد ≤ مانده انبار',match?.i!==undefined&&
+           (qty(docs[match.i]?.qty??docs[match.i]?.full?.qty)||Infinity)<=remaining?'بله':'خیر یا نامشخص'],
+         ['توضیح انتخاب',match?.criteria||'فاقد شاهد کامل'],
+         ['امتیاز تطبیق',match?.score??0],
+         ['وضعیت',matched?(winner.subset.complete?'جمع فاکتورها به تعداد هدف رسید':'فروش‌های انتخاب‌شده هنوز تعداد هدف را کامل نمی‌کنند'):
+           'مسیر جایگزین/ناقص؛ نیازمند بررسی تعداد و اسناد']],
+        parent,'alternative');
+      if(!closed.has(receiptId)){
+        if(!sales.length)
+          add('sale:empty:'+key,'فاکتور فروش پیدا نشد','review',
+            [['وضعیت','فاکتور فروش واقعی برای این رسید تخصیص داده نشده']],receiptId,'alternative');
+        else for(let j=0;j<sales.length;j++){
+          const sale=sales[j],isChosen=!!winner&&chosenSet.has(sale);
+          add('sale:'+key+':'+j,'فاکتور فروش\n'+fmt(sale.invoice_no)+
+            '\nتعداد '+fmt(sale.qty),'sale',
+            [['شماره فاکتور',sale.invoice_no],['تاریخ فروش',sale.invoice_date],
+             ['خریدار',sale.customer],['کد گیرنده',sale.receiver_code],
+             ['تعداد تخصیص',sale.qty],['فی ریالی',sale.unit_price_rial],
+             ['ردیف سپیدار',sale.sale_line_id],
+             ['جایگاه در پوشش تعداد',isChosen?'در جمع فاکتورهای منتخب':'فاکتور جایگزین؛ فعلاً تخصیص داده نشده'],
+             ['وضعیت',isChosen?'منتخب پیشنهادی؛ کنترل برابری کل در پایان':'جایگزین/تکراری/خارج از سقف']],
+            receiptId,'alternative');
+        }
+      }
+    }
+    // Every other candidate remains visible as a dashed cross-link. These are
+    // evidence edges, NOT additional allocations or extra counted sales.
+    for(const option of candidates){
+      if(option.i===idx||docs[option.i].inbound_line_id==='unresolved')continue;
+      const sourceId='inbound:'+option.i;
+      if(!closed.has(sourceId)&&ids.has(receiptId)){
+        edge(sourceId,receiptId,'alternative-link');
+        alternativePaths++;
+      }
+    }
+  }
+  // All IMED docs stay in the four-level view even without a usable receipt.
+  for(let i=0;i<docs.length;i++){
+    const node='inbound:'+i,doc=docs[i],
+      distribution=qty(doc.qty??doc.full?.qty),
+      assigned=usedByDoc.get(i)||0,delta=distribution===null?null:distribution-assigned;
+    details[node].fields.push(['جمع تعداد رسیدهای سپیدار این سند',usedReceiptByDoc.get(i)||0],
+      ['تعداد رسیدهای سپیدار منتخب',receiptGroups.get(i)?.length||0],
+      ['مجموع فروش/تخصیص زیرشاخه',assigned],
+      ['اختلاف تعداد سند توزیع با فروش',delta===null?'نامشخص':delta],
+      ['کنترل ظرفیت سند',distribution!==null&&distribution>0&&distribution<=remaining&&assigned<=distribution?
+        'مجاز':'بیش از سقف یا نامشخص'],
+      ['راهنما','بهترین مسیر: توزیع آیمد = رسید سپیدار = مجموع فروش زیرشاخه؛ توزیع می‌تواند کمتر از مانده باشد']);
+    const datum=elements.find(x=>x.group==='nodes'&&x.data.id===node);
+    if(datum)datum.data.label+='\nفروش '+fmt(assigned);
+    // Green means matching positive IMED distribution, Sepidar receipt and allocated sale totals; IMED may be below remaining.
+    const matchedReceipts=receiptGroups.get(i)||[];
+    const fullReceipts=matchedReceipts.reduce((sum,x)=>sum+(Number(x.receiptQty)||0),0);
+    const balanced=selectedIds.has(doc.inbound_line_id)&&distribution!==null&&
+      distribution>0&&distribution<=remaining&&assigned===distribution&&
+      fullReceipts===distribution&&matchedReceipts.every(x=>x.receiptQty>0&&x.receiptQty<=remaining);
+    if(balanced){
+      const perfect=distribution===remaining&&matchedReceipts.length>0&&
+        fullReceipts===remaining&&assigned===remaining;
+      const choice=perfect?'perfect':'best';
+      if(perfect){
+        perfectRoutes+=matchedReceipts.reduce((n,x)=>n+x.saleCount,0);
+        details[node].fields.push(['برابری چهار مقدار','✓ مانده انبار مجازی = توزیع آیمد = رسید سپیدار = مجموع فروش']);
+        if(datum)datum.data.label+='\n★ چهار تعداد برابر';
+      }
+      if(datum)datum.classes=choice;
+      const connecting=elements.find(x=>x.group==='edges'&&x.data.source==='stock'&&x.data.target===node);
+      if(connecting)connecting.classes=choice;
+      for(const {key,saleCount} of receiptGroups.get(i)||[]){
+        const receiptId='receipt:'+key;
+        for(const e of elements){
+          if(e.group==='nodes'&&e.data.id===receiptId ||
+             e.group==='edges'&&e.data.target===receiptId&&e.data.source===node)
+            e.classes=choice;
+        }
+        const matchedInfo=(receiptGroups.get(i)||[]).find(x=>x.key===key);
+        for(const k of matchedInfo?.saleIndices||[]){
+          const saleId='sale:'+key+':'+k;
+          for(const e of elements){
+            if(e.group==='nodes'&&e.data.id===saleId ||
+               e.group==='edges'&&e.data.target===saleId&&e.data.source===receiptId)
+              e.classes=choice;
+          }
+        }
+        bestRoutes+=saleCount;
+      }
+    }
+    if(!structural.has(i)&&!closed.has(node)){
+      const placeholder='receipt:missing:'+i;
+      add(placeholder,'رسید سپیدار مرتبط پیدا نشد','review',
+        [['وضعیت','این سند آیمد در مسیر منتخب فروش رسید مرتبط ندارد']],node,'alternative');
+      add('sale:missing:'+i,'فاکتور فروش مرتبط پیدا نشد','review',
+        [['وضعیت','سند واقعی فروش تخصیص داده نشده']],placeholder,'alternative');
+    }
+  }
+  // Keep sales without a receipt ID visible, never invent a receipt.
+  if(unlinked.length&&!closed.has('stock')){
+    const parent='inbound:unmatched-sales';
+    add(parent,'سند آیمد مرتبط با فروش‌های بدون رسید مشخص نیست','review',
+      [['تعداد ردیف‌ها',unlinked.length]],'stock','alternative');
+    const receipt='receipt:unresolved';
+    add(receipt,'رسید سپیدار نامشخص','review',
+      [['وضعیت','فاکتور فروش وجود دارد ولی شناسه رسید ندارد']],parent,'alternative');
+    unlinked.forEach((sale,j)=>add('sale:unresolved:'+j,
+      'فاکتور '+fmt(sale.invoice_no)+'\nتعداد '+fmt(sale.qty),'sale',
+      [['شماره فاکتور',sale.invoice_no],['تعداد تخصیص',sale.qty],
+       ['نام خریدار',sale.customer],['کد گیرنده',sale.receiver_code]],receipt,'alternative'));
+  }
+  const stockNode=elements.find(e=>e.group==='nodes'&&e.data.id==='stock');
+  if(stockNode&&perfectRoutes)stockNode.classes='perfect';
+  else if(stockNode&&bestRoutes)stockNode.classes='best';
+  details.stock.fields.push(['جمع تعداد فروش‌های منتخب',selectedSalesTotal],
+    ['مانده بعد از جمع فاکتورهای منتخب',Math.max(0,remaining-selectedSalesTotal)],
+    ['تعداد ردیف فروش در مسیرهای منتخب',bestRoutes],
+    ['تعداد ردیف فروش در تطبیق کامل چهار مقدار',perfectRoutes],
+    ['تعداد ارتباط‌های جایگزین قابل مشاهده',alternativePaths]);
+  return {elements,details,summary:{bestRoutes,perfectRoutes,alternatives:alternativePaths,
+    selectedDocuments:selected.length,candidateDocuments:links.size,distributionTotal}};
+}
+function buildOverviewGraph(stocks) {
+  const els=[], details={}, amount=stocks.reduce((n,s)=>n+Number(s.remaining||0),0);
+  const total=stocks.length;
+  const put=(id,label,kind,fields,parent)=>{
+    details[id]={label,kind,fields};els.push({group:'nodes',data:{id,label,kind}});
+    if(parent)els.push({group:'edges',data:{id:'edge:'+id,source:parent,target:id},classes:'candidate'});
+  };
+  put('overview:root','نمای کلی انبارهای مجازی\n'+total+' کد با مانده مثبت','group',
+      [['تعداد کد انبار',total],['جمع باقیمانده',amount],['مبنای انتخاب','فقط باقیمانده بیشتر از صفر'],
+       ['راهنما','روی هر کد انبار بزنید تا درخت چهارسطحی همان کد باز شود']]);
+  const buckets=new Map();
+  for(const stock of stocks){
+    const supplier=String(stock.issuer||stock.supplier||'تأمین‌کننده نامشخص').trim();
+    if(!buckets.has(supplier))buckets.set(supplier,[]);
+    buckets.get(supplier).push(stock);
+  }
+  let g=0;
+  for(const [supplier,children] of [...buckets].sort((a,b)=>a[0].localeCompare(b[0],'fa'))){
+    const key='overview:supplier:'+(g++);
+    const subtotal=children.reduce((n,s)=>n+Number(s.remaining||0),0);
+    put(key,supplier+'\n'+children.length+' کد','group',
+      [['تأمین‌کننده',supplier],['تعداد کدها',children.length],['جمع مانده',subtotal]],'overview:root');
+    for(const s of children){
+      const id='overview:stock:'+String(s._id);
+      put(id,String(s.inventory_code)+'\n'+String(s.item_name||'')+'\nمانده '+Number(s.remaining||0),
+        Number(s.allocated||0)>0?(Number(s.projected_remaining||0)===0?'stockzero':'stock'):'review',
+        [['کد انبار مجازی',s.inventory_code],['نام کالا',s.item_name],['IRC',s.irc],
+         ['تأمین‌کننده',supplier],['باقیمانده',s.remaining],['تخصیص پیشنهادی',s.allocated||0],
+         ['راهنما','برای باز کردن چهار سطح این کد، روی گره کلیک کنید']],key);
+    }
+  }
   return {elements:els,details};
 }
 
+// Document and recipient evidence are loaded from the authenticated report.
+// No private invoices or customer names are embedded in the client script.
 const E=id=>document.getElementById(id);
-let cy=null,report=null,roots=[],selected='',closed=new Set(),selectedNode='',graphData=null,resizeObserver=null,liveReport=null,storedReport=null,storedRoots=[],liveAttempted=false,livePending=false;
+let cy=null,report=null,roots=[],allRoots=[],selected='',overview=true,closed=new Set(),selectedNode='',graphData=null,resizeObserver=null,liveReport=null,storedReport=null,storedRoots=[],liveAttempted=false,livePending=false;
 const fa=v=>v===null||v===undefined||v===''?'نامشخص':typeof v==='number'?v.toLocaleString('fa-IR'):String(v);
 const el=(tag,t)=>{const e=document.createElement(tag);if(t!==undefined)e.textContent=t;return e};
-function layout(){if(!cy)return;cy.resize();cy.layout({name:'breadthfirst',directed:true,roots:cy.getElementById('stock'),padding:32,spacingFactor:1.35,animate:false}).run();}
-function showDetails(id){const d=graphData?.details[id];selectedNode=id||'';const p=E('graphDetails');p.replaceChildren();if(!d){p.append(el('p','برای مشاهده جزئیات روی یک گره بزنید.'));return}p.append(el('h4',d.label.replaceAll('\n',' · ')));const dl=el('dl');for(const [k,v] of d.fields){dl.append(el('dt',k),el('dd',fa(v)))}p.append(dl);const hasChild=id==='stock'||id.startsWith('group:')||id.startsWith('receipt:');E('graphBranch').disabled=!hasChild;E('graphBranch').textContent=closed.has(id)?'باز کردن شاخه':'بستن شاخه'}
-function render(){const s=roots.find(x=>String(x._id)===selected);if(!s){if(cy){cy.destroy();cy=null}E('graphStatus').textContent='کد انباری با این فیلتر پیدا نشد.';E('graphDetails').replaceChildren();E('graphBranch').disabled=true;return}
+function layout(){
+  if(!cy)return;
+  cy.resize();
+  const nodes=graphData.elements.filter(e=>e.group==='nodes');
+  const children=new Map(nodes.map(n=>[n.data.id,[]])),positions=new Map();
+  for(const edge of graphData.elements.filter(e=>e.group==='edges'&&e.classes!=='alternative-link')){
+    if(children.has(edge.data.source))children.get(edge.data.source).push(edge.data.target);
+  }
+  let leaf=0;
+  function visit(id,depth){
+    const kids=children.get(id)||[];
+    const ys=kids.map(child=>visit(child,depth+1));
+    const y=ys.length?(Math.min(...ys)+Math.max(...ys))/2:110+(leaf++)*120;
+    // Root stays on the far right; every arrow travels right -> left toward its child.
+    // Exactly four business levels: stock(0), IMED(1), receipt(2), sale(3).
+    positions.set(id,{x:1100-300*Math.min(depth,3),y});
+    return y;
+  }
+  visit('stock',0);
+  cy.layout({name:'preset',fit:false,positions:n=>positions.get(n.id())||{x:1100,y:110},animate:false}).run();
+  const count=nodes.length;
+  if(count<=18)cy.fit(undefined,35);
+  else {cy.zoom(.75);cy.center(cy.getElementById('stock'));}
+}
+function addProblemChildren(part){
+  const nodes=part.elements.filter(e=>e.group==='nodes');
+  for(const node of nodes){
+    if(!(node.data.issueCount>0))continue;
+    const parent=node.data.id,detail=part.details[parent],groups=new Map();
+    if(!detail)continue;
+    for(const [field,reason] of detail.fields){
+      const m=String(field).match(/^علت\s+\d+\s+ـ\s+(.+)$/);
+      if(!m)continue;
+      if(!groups.has(m[1]))groups.set(m[1],[]);
+      groups.get(m[1]).push(String(reason||'نیازمند بررسی'));
+    }
+    let index=0;
+    for(const [category,reasons] of groups){
+      const child='issue:'+parent+':'+index++;
+      part.elements.push({group:'nodes',data:{id:child,kind:'issue',issueCount:reasons.length,label:'⚠ '+category}});
+      part.elements.push({group:'edges',data:{id:'edge:'+child,source:parent,target:child},classes:'problem'});
+      part.details[child]={label:'⚠ '+category,kind:'issue',fields:[['نوع مشکل',category],...reasons.map((r,i)=>['علت '+(i+1),r])]};
+    }
+  }
+}
+function buildAllStockGraph(data,stocks){
+  const out={elements:[],details:{},roots:[],stockCount:0,problems:0,categories:{},saleNodes:0};
+  const sorted=stocks.filter(x=>Number(x.remaining)>0).slice().sort((a,b)=>String(a.inventory_code||'').localeCompare(String(b.inventory_code||''),'fa',{numeric:true}));
+  for(const stock of sorted){
+    const part=buildMihanGraph(data,stock,new Set()),audit=auditStockGraph(data,stock,part);
+    addProblemChildren(part);
+    const prefix='all:'+String(stock._id)+':';
+    out.roots.push(prefix+'stock');
+    for(const old of part.elements){
+      const e={...old,data:{...old.data}};
+      e.data.id=prefix+e.data.id;
+      if(e.group==='edges'){e.data.source=prefix+e.data.source;e.data.target=prefix+e.data.target}
+      else if(e.data.kind==='sale')out.saleNodes++;
+      out.elements.push(e);
+    }
+    for(const [id,detail] of Object.entries(part.details))out.details[prefix+id]=detail;
+    out.stockCount++;
+    out.problems+=audit.count;
+    for(const [key,n] of Object.entries(audit.categories))out.categories[key]=(out.categories[key]||0)+n;
+  }
+  return out;
+}
+function layoutAllStocks(){
+  if(!cy||!graphData?.roots?.length)return;
+  const children=new Map(),kinds=new Map(),positions=new Map();
+  for(const e of graphData.elements)if(e.group==='nodes'){children.set(e.data.id,[]);kinds.set(e.data.id,e.data.kind)}
+  for(const e of graphData.elements)if(e.group==='edges'&&e.classes!=='alternative-link')children.get(e.data.source)?.push(e.data.target);
+  const x={stock:1360,stockzero:1360,review:1360,inbound:1030,receipt:700,sale:370};
+  let leaves=0;
+  function place(id,parentX=1360){
+    const ys=(children.get(id)||[]).map(child=>place(child,x[kinds.get(id)]??parentX));
+    const y=ys.length?(ys[0]+ys[ys.length-1])/2:105+(leaves++)*108;
+    const kind=kinds.get(id),nx=kind==='issue'?parentX-150:(x[kind]??1360);
+    positions.set(id,{x:nx,y});return y;
+  }
+  for(const root of graphData.roots){place(root);leaves+=1}
+  cy.layout({name:'preset',animate:false,fit:false,positions:node=>positions.get(node.id())||{x:1360,y:100}}).run();
+  cy.fit(undefined,36);
+}
+function renderOverview(){
+  const positive=allRoots.filter(x=>Number(x.remaining)>0);
+  if(!positive.length){E('graphStatus').textContent='هیچ کد انبار با باقی‌مانده مثبت یافت نشد.';return}
+  if(cy){cy.destroy();cy=null}
+  const host=E('graphCanvas');if(!host)return;
+  host.replaceChildren();
+  host.style.cssText='height:78vh;min-height:460px;direction:ltr;touch-action:none;overflow:hidden;position:relative;background:#f7faff';
+  graphData=buildAllStockGraph(report,positive);
+  const canvas=el('canvas');
+  canvas.style.cssText='display:block;width:100%;height:100%;touch-action:none;cursor:grab';
+  canvas.setAttribute('aria-label','گراف تمام انبارهای مجازی با مانده مثبت؛ حرکت برای جابه‌جایی و بزرگ‌نمایی برای دیدن شاخه‌ها');
+  host.append(canvas);
+  const ctx=canvas.getContext('2d',{alpha:false});
+  if(!ctx){E('graphStatus').textContent='نمایش گراف روی این دستگاه در دسترس نیست.';return}
+  const nodes=graphData.elements.filter(e=>e.group==='nodes');
+  const edges=graphData.elements.filter(e=>e.group==='edges');
+  const index=new Map(nodes.map(e=>[e.data.id,e.data]));
+  const childMap=new Map(nodes.map(e=>[e.data.id,[]]));
+  for(const e of edges)if(e.classes!=='alternative-link')childMap.get(e.data.source)?.push(e.data.target);
+  const countCache=new Map();
+  const countLeaves=id=>{
+    if(countCache.has(id))return countCache.get(id);
+    const children=childMap.get(id)||[];
+    const count=children.length?children.reduce((n,k)=>n+countLeaves(k),0):1;
+    countCache.set(id,count);return count;
+  };
+  const columns=16,laneWidth=1660,leafHeight=88,betweenTrees=175;
+  const heights=Array(columns).fill(90),positions=new Map();
+  // Balance each self-contained four-level tree across a wide overview map.
+  // No tree is hidden: every stock, IMED candidate, receipt, sale and warning is laid out.
+  const ranked=graphData.roots.map(id=>({id,leaves:countLeaves(id)})).sort((a,b)=>b.leaves-a.leaves);
+  for(const {id,leaves} of ranked){
+    const col=heights.indexOf(Math.min(...heights)),top=heights[col];
+    let leaf=0;
+    function place(n,depth,parentX){
+      const children=childMap.get(n)||[];
+      const ys=children.map(k=>place(k,depth+1,0));
+      const y=ys.length?(ys[0]+ys[ys.length-1])/2:top+45+(leaf++)*leafHeight;
+      const x=col*laneWidth+1430-290*Math.min(depth,5);
+      positions.set(n,{x,y});return y;
+    }
+    place(id,0,0);
+    heights[col]+=Math.max(leafHeight,leaves*leafHeight)+betweenTrees;
+  }
+  const graphWidth=columns*laneWidth,graphHeight=Math.max(...heights);
+  const view={scale:1,x:0,y:0},ptrs=new Map();
+  let w=1,h=1,dpr=1,frame=0,disposed=false,moved=false;
+  const colors={stock:'#dbeafe',stockzero:'#dbeafe',inbound:'#d7f3ee',receipt:'#fff0c9',sale:'#ece5ff',review:'#ffe7d1',issue:'#b91c1c'};
+  const borders={stock:'#2563eb',stockzero:'#2563eb',inbound:'#0f766e',receipt:'#c88a1b',sale:'#7661bd',review:'#cc8527',issue:'#7f1d1d'};
+  const redraw=()=>{if(disposed||frame)return;frame=requestAnimationFrame(()=>{frame=0;paint()})};
+  const fit=()=>{
+    view.scale=Math.max(.00015,Math.min(4,(w-34)/graphWidth,(h-34)/graphHeight));
+    view.x=(w-graphWidth*view.scale)/2;
+    view.y=(h-graphHeight*view.scale)/2;
+    redraw();
+  };
+  const resize=()=>{
+    if(disposed)return;
+    const rect=host.getBoundingClientRect();
+    const prevW=w,prevH=h;
+    w=Math.max(1,Math.round(rect.width));h=Math.max(1,Math.round(rect.height));
+    dpr=Math.max(1,Math.min(2,window.devicePixelRatio||1));
+    canvas.width=Math.max(1,Math.round(w*dpr));
+    canvas.height=Math.max(1,Math.round(h*dpr));
+    if(prevW===1||prevH===1)fit();
+    else {view.x+=(w-prevW)/2;view.y+=(h-prevH)/2;redraw();}
+  };
+  const zoomAt=(scale,x,y)=>{
+    const next=Math.max(.00015,Math.min(5,scale));
+    const worldX=(x-view.x)/view.scale,worldY=(y-view.y)/view.scale;
+    view.scale=next;view.x=x-worldX*next;view.y=y-worldY*next;redraw();
+  };
+  const pos=id=>positions.get(id);
+  const visible=(p,worldLeft,worldTop,worldRight,worldBottom)=>
+    p&&p.x+200>=worldLeft&&p.x-200<=worldRight&&p.y+100>=worldTop&&p.y-100<=worldBottom;
+  function paint(){
+    if(disposed)return;
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    ctx.fillStyle='#f7faff';ctx.fillRect(0,0,w,h);
+    const sc=view.scale,left=-view.x/sc-250,top=-view.y/sc-160,right=(w-view.x)/sc+250,bottom=(h-view.y)/sc+160;
+    ctx.save();
+    ctx.setTransform(dpr*sc,0,0,dpr*sc,dpr*view.x,dpr*view.y);
+    const showEdges=sc>.012,showLabels=sc>.18,showBorders=sc>.05;
+    if(showEdges){
+      ctx.lineWidth=Math.max(1.1,1/sc);
+      for(const e of edges){
+        const p=pos(e.data.source),q=pos(e.data.target);
+        if(!p||!q)continue;
+        if(Math.max(p.x,q.x)<left||Math.min(p.x,q.x)>right||Math.max(p.y,q.y)<top||Math.min(p.y,q.y)>bottom)continue;
+        const warn=e.classes==='problem',best=e.classes==='best',alternate=e.classes==='alternative'||e.classes==='alternative-link';
+        ctx.strokeStyle=warn?'#ce2929':e.classes==='perfect'?'#066e37':best?'#16803e':alternate?'#aeb6c3':'#a5b6c8';
+        ctx.lineWidth=e.classes==='perfect'?Math.max(4,2.8/sc):best?Math.max(2.5,1.9/sc):Math.max(1.1,1/sc);
+        ctx.setLineDash(warn?[9,7]:alternate?[7,7]:e.classes==='candidate'?[5,6]:[]);
+        ctx.beginPath();ctx.moveTo(p.x-90,p.y);const mid=(p.x+q.x)/2;
+        ctx.lineTo(mid,p.y);ctx.lineTo(mid,q.y);ctx.lineTo(q.x+90,q.y);ctx.stroke();
+        if(sc>.09){ctx.fillStyle=ctx.strokeStyle;ctx.beginPath();ctx.moveTo(q.x+90,q.y);ctx.lineTo(q.x+100,q.y-5);ctx.lineTo(q.x+100,q.y+5);ctx.closePath();ctx.fill();}
+      }
+    }
+    ctx.setLineDash([]);
+    for(const e of nodes){
+      const d=e.data,p=pos(d.id);
+      if(!visible(p,left,top,right,bottom))continue;
+      const issue=d.kind==='issue',warn=issue||Number(d.issueCount||0)>0,best=e.classes==='best'||e.classes==='perfect',
+        perfect=e.classes==='perfect',alternate=e.classes==='alternative';
+      const width=issue?155:d.kind==='receipt'?200:185,height=issue?54:d.kind==='receipt'?94:74;
+      ctx.fillStyle=issue?'#b91c1c':perfect?'#bbf7d0':best?'#dcfce7':warn?'#fee2e2':alternate?'#f0f2f6':(colors[d.kind]||'#e1edff');
+      ctx.fillRect(p.x-width/2,p.y-height/2,width,height);
+      if(showBorders){
+        ctx.lineWidth=Math.max(1.6,1.3/sc);
+        ctx.strokeStyle=perfect?'#066e37':best?'#16803e':warn?'#b91c1c':alternate?'#9da8b7':(borders[d.kind]||'#7791ac');
+        ctx.strokeRect(p.x-width/2,p.y-height/2,width,height);
+      }
+      if(showLabels){
+        const rows=String(d.label||'').split('\n').slice(0,4);
+        ctx.fillStyle=issue?'white':warn&&!best?'#7f1d1d':'#18344e';
+        ctx.font='13px Tahoma,Arial,sans-serif';
+        ctx.textAlign='center';ctx.textBaseline='middle';
+        const start=p.y-(rows.length-1)*14/2;
+        for(let i=0;i<rows.length;i++)ctx.fillText(rows[i],p.x,start+i*14,width-12);
+      }
+    }
+    ctx.restore();
+  }
+  const hit=(x,y)=>{
+    const wx=(x-view.x)/view.scale,wy=(y-view.y)/view.scale;
+    for(let i=nodes.length-1;i>=0;i--){
+      const d=nodes[i].data,p=pos(d.id);
+      if(p&&Math.abs(wx-p.x)<=(d.kind==='receipt'?102:94)&&Math.abs(wy-p.y)<=(d.kind==='receipt'?48:39))return d.id;
+    }
+    return null;
+  };
+  const local=e=>{const r=canvas.getBoundingClientRect();return {x:e.clientX-r.left,y:e.clientY-r.top}};
+  canvas.addEventListener('wheel',e=>{e.preventDefault();const p=local(e);zoomAt(view.scale*(e.deltaY<0?1.22:.82),p.x,p.y)},{passive:false});
+  canvas.addEventListener('pointerdown',e=>{
+    const p=local(e);ptrs.set(e.pointerId,p);moved=false;
+    try{canvas.setPointerCapture(e.pointerId)}catch{}
+    canvas.style.cursor='grabbing';
+  });
+  canvas.addEventListener('pointermove',e=>{
+    if(!ptrs.has(e.pointerId))return;
+    const previous=ptrs.get(e.pointerId),current=local(e);ptrs.set(e.pointerId,current);
+    if(ptrs.size===2){
+      const before=[...ptrs.entries()].map(([k,v])=>k===e.pointerId?previous:v);
+      const after=[...ptrs.values()];
+      const distance=arr=>Math.hypot(arr[0].x-arr[1].x,arr[0].y-arr[1].y);
+      const midpoint=arr=>({x:(arr[0].x+arr[1].x)/2,y:(arr[0].y+arr[1].y)/2});
+      const pre=midpoint(before),post=midpoint(after),factor=distance(after)/Math.max(1,distance(before));
+      view.x+=post.x-pre.x;view.y+=post.y-pre.y;
+      zoomAt(view.scale*factor,post.x,post.y);
+    } else {view.x+=current.x-previous.x;view.y+=current.y-previous.y;redraw()}
+    moved=true;
+  });
+  canvas.addEventListener('pointerup',e=>{
+    const p=local(e),id=!moved&&ptrs.size===1?hit(p.x,p.y):null;
+    ptrs.delete(e.pointerId);canvas.style.cursor='grab';
+    if(id){
+      if(id.startsWith('all:')&&id.endsWith(':stock')){
+        const target=id.slice(4,-6),chosen=allRoots.find(x=>String(x._id)===target);
+        if(chosen){selected=target;overview=false;closed.clear();selectedNode='stock';
+          E('graphStock').value=target;E('graphOverview').textContent='نمای کلی همه انبارها';render();return;}
+      }
+      showDetails(id);
+    }
+  });
+  canvas.addEventListener('pointercancel',e=>{ptrs.delete(e.pointerId);canvas.style.cursor='grab'});
+  cy={
+    destroy(){disposed=true;if(frame)cancelAnimationFrame(frame);ptrs.clear();canvas.remove()},
+    resize,
+    fit,
+    zoom(arg){if(arg===undefined)return view.scale;if(typeof arg==='number'){zoomAt(arg,w/2,h/2);return}if(arg?.level)zoomAt(arg.level,arg.renderedPosition?.x??w/2,arg.renderedPosition?.y??h/2);return view.scale},
+    minZoom(){return .00015},
+    maxZoom(){return 5},
+    width(){return w},
+    height(){return h}
+  };
+  resize();
+  E('graphStatus').textContent='نمای کلی: '+fa(graphData.stockCount)+' کد با مانده مثبت، '+fa(graphData.saleNodes)+' ردیف فروش در مسیرها، '+fa(graphData.problems)+' هشدار. سبز = بهترین مسیر پیشنهادی؛ خاکستری = جایگزین؛ قرمز = خطا. این رنگ‌ها تأیید آیمد نیستند.';
+  const categories=Object.entries(graphData.categories).sort((a,b)=>b[1]-a[1]);
+  E('graphDetails').replaceChildren(el('h4','راهنمای گراف'),el('p','از راست به چپ: انبار مجازی ← سند آیمد ← رسید سپیدار ← فاکتور فروش. خط و گره سبز = مسیر منتخب بر اساس شواهد؛ خاکستری و خط‌چین = گزینه‌های دیگر؛ قرمز = هشدار و مشکل. سبز، به معنی تأیید سامانه نیست.'));
+  if(categories.length)E('graphDetails').append(el('p','دلایل هشدار: '+categories.slice(0,10).map(([key,n])=>key+' '+fa(n)).join('، ')));
+  E('graphBranch').disabled=true;
+}
+
+function matchWordSimilarity(a,b){
+  const normalize=x=>String(x||'').toLowerCase().replace(/ي/g,'ی').replace(/ك/g,'ک').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+  const left=normalize(a),right=normalize(b);
+  if(!left||!right)return null;
+  if(left===right)return 1;
+  if(left.length>=6&&right.includes(left)||right.length>=6&&left.includes(right))return .9;
+  const A=new Set(left.split(' ').filter(x=>x.length>1)),B=new Set(right.split(' ').filter(x=>x.length>1));
+  return [...A].filter(x=>B.has(x)).length/Math.max(1,new Set([...A,...B]).size);
+}
+function auditStockGraph(data,stock,graph){
+  const stockId=String(stock._id),allocations=(data.allocation||[]).filter(x=>String(x.stock_id)===stockId);
+  const inbounds=selectInboundByStock(data).chosen.get(stockId)||[];
+  const counts={},byNode=new Map(),rootProblems=[];
+  const note=(id,category,reason)=>{
+    if(!reason||!graph.details[id])return;
+    const list=byNode.get(id)||[];
+    if(list.some(e=>e.category===category&&e.reason===reason))return;
+    list.push({category,reason});byNode.set(id,list);
+    counts[category]=(counts[category]||0)+1;
+  };
+  const noteRoot=(category,reason)=>{rootProblems.push({category,reason});note('stock',category,reason)};
+  const remaining=Number(stock.remaining),selectedTotal=inbounds.reduce((n,d)=>n+Number(d.qty||0),0);
+  const allocationTotal=allocations.reduce((n,d)=>n+Number(d.qty||0),0);
+  if(!(remaining>0))noteRoot('موجودی','فقط کدهای با مانده مثبت باید نمایش داده شوند.');
+  if(!inbounds.length)noteRoot('سند آیمد','سند توزیع با تعداد مثبت و برابر یا کمتر از مانده پیدا نشده است.');
+  if(inbounds.some(x=>Number(x.qty)>remaining))noteRoot('سند آیمد','تعداد سند توزیع از مانده انبار بیشتر است.');
+  if(allocationTotal>remaining)noteRoot('سقف موجودی','جمع تخصیص فروش از مانده انبار بیشتر است.');
+  // An IMED distribution smaller than remaining stock is valid; source quantity is never inflated.
+  for(let i=0;i<inbounds.length;i++){
+    const link=inbounds[i],id='inbound:'+i,doc=data.inbound_documents?.find(x=>String(x._id)===String(link.inbound_line_id))||{};
+    const quantity=Number(link.qty??doc.qty),details=graph.details[id]?.fields||[];
+    const mismatch=details.find(x=>x[0]==='اختلاف تعداد سند توزیع با فروش');
+    if(!(quantity>0&&quantity<=remaining))note(id,'تعداد سند آیمد','تعداد سند آیمد باید مثبت و برابر یا کمتر از مانده باشد.');
+    if(mismatch&&Number(mismatch[1])<0)
+      note(id,'سقف سند آیمد','تعداد فروش از تعداد سند توزیع بیشتر است.');
+    if(doc.approved===false)note(id,'وضعیت سند','سند آیمد به عنوان تأییدشده در داده‌ها ثبت نشده است.');
+  }
+  if(!allocations.length)noteRoot('فروش سپیدار','ردیف فروش قابل اتصال به این کد انبار یافت نشده است.');
+  const remainingAfter=graph.details.stock?.fields.find(x=>x[0]==='مانده بعد از جمع فاکتورهای منتخب')?.[1];
+  if(Number.isFinite(Number(remainingAfter))&&Number(remainingAfter)>0)
+    noteRoot('فروش ناکافی','جمع فاکتورهای انتخاب‌شده هنوز '+fa(remainingAfter)+' عدد از مانده انبار را پوشش نمی‌دهد. فاکتورهای بیشتر باید جستجو شوند.');
+  for(const [id,detail] of Object.entries(graph.details)){
+    if(id.startsWith('inbound:unmatched:'))note(id,'اتصال اسناد','رسید سپیدار به هیچ سند آیمد واجد ظرفیت وصل نشد.');
+    if(id.startsWith('receipt:missing:'))note(id,'رسید سپیدار','رسید واقعی مرتبط با این سند پیدا نشد.');
+    if(id.startsWith('sale:missing:')||id.startsWith('sale:empty:'))
+      note(id,'فروش سپیدار','ردیف فروش قابل تخصیص برای این شاخه پیدا نشد.');
+    if(id.startsWith('receipt:')&&!id.startsWith('receipt:missing:')){
+      const fields=Object.fromEntries(detail.fields);
+      const receipt=Number(fields['تعداد رسید']),sold=Number(fields['جمع فروش‌های متصل']);
+      if(!Number.isFinite(receipt)||receipt<=0)
+        note(id,'تعداد رسید','تعداد واقعی رسید سپیدار نامشخص است.');
+      else if(receipt>remaining)
+        note(id,'تعداد رسید','تعداد رسید سپیدار از مانده انبار بیشتر است.');
+      if(Number.isFinite(receipt)&&receipt>0&&sold>receipt)
+        note(id,'سقف رسید','جمع فروش بیشتر از تعداد واقعی رسید سپیدار است.');
+    }
+    if(id.startsWith('sale:')&&!id.startsWith('sale:missing:')&&!id.startsWith('sale:empty:')){
+      const fields=Object.fromEntries(detail.fields);
+      if(!(Number(fields['تعداد تخصیص'])>0))note(id,'تعداد فروش','تعداد فاکتور فروش مثبت نیست.');
+      if(!(Number(fields['فی ریالی'])>0))note(id,'فی ریالی','فی ریالی فاکتور مثبت یا معلوم نیست.');
+      if(!String(fields['شماره فاکتور']||'').trim()||!String(fields['تاریخ فروش']||'').trim())
+        note(id,'اطلاعات فاکتور','شماره یا تاریخ فروش ناقص است.');
+      if(!String(fields['کد گیرنده']||'').trim())
+        note(id,'کد گیرنده','کد دریافت‌کننده موجود نیست؛ برای XML بدون ریسک مناسب نیست.');
+    }
+  }
+  for(const [id,list] of byNode){
+    const detail=graph.details[id];
+    detail.fields.push(['تعداد موارد نیازمند بررسی',list.length]);
+    for(let i=0;i<list.length;i++)detail.fields.push(['علت '+(i+1)+' ـ '+list[i].category,list[i].reason]);
+    const e=graph.elements.find(x=>x.group==='nodes'&&x.data.id===id);
+    if(e){e.data.issueCount=list.length;e.data.label+='\\n⚠ '+fa(list.length)+' مورد';}
+  }
+  return {count:[...byNode.values()].reduce((n,x)=>n+x.length,0),categories:counts,rootProblems};
+}
+function quickAuditStock(data,stock){
+  const sid=String(stock._id),alloc=(data.allocation||[]).filter(x=>String(x.stock_id)===sid);
+  const docs=selectInboundByStock(data).chosen.get(sid)||[];
+  const receipts=new Set([...(stock.candidate_receipt_ids||[]).map(String),...alloc.map(x=>String(x.receipt_id||'')).filter(Boolean)]);
+  const missingReceiver=alloc.filter(x=>!String(x.receiver_code||'').trim()).length;
+  const missing=[!docs.length?'سند آیمد':null,!receipts.size?'رسید سپیدار':null,!alloc.length?'فاکتور فروش':null,
+    missingReceiver?'کد گیرنده '+fa(missingReceiver)+' فروش':null].filter(Boolean);
+  return missing;
+}
+
+function showDetails(id){const d=graphData?.details[id];selectedNode=id||'';const p=E('graphDetails');p.replaceChildren();if(!d){p.append(el('p','برای مشاهده جزئیات روی یک گره بزنید.'));return}p.append(el('h4',d.label.replaceAll('\n',' · ')));const dl=el('dl');for(const [k,v] of d.fields){dl.append(el('dt',k),el('dd',fa(v)))}p.append(dl);const hasChild=id==='stock'||id.startsWith('inbound:')||id.startsWith('receipt:')||id.startsWith('overview:supplier:')||id==='overview:root';E('graphBranch').disabled=!hasChild;E('graphBranch').textContent=closed.has(id)?'باز کردن شاخه':'بستن شاخه'}
+function render(){if(overview){renderOverview();return;}const s=roots.find(x=>String(x._id)===selected);if(!s){if(cy){cy.destroy();cy=null}E('graphStatus').textContent='کد انباری با این فیلتر پیدا نشد.';E('graphDetails').replaceChildren();E('graphBranch').disabled=true;return}
 if(typeof window.cytoscape!=='function'){E('graphStatus').textContent='نمای گرافیکی در دسترس نیست. از نمای فهرستی استفاده کنید.';E('graphList').checked=true;E('roots').hidden=false;return}
-graphData=buildMihanGraph(report,s,closed);
-if(cy)cy.destroy();
+if(cy){cy.destroy();cy=null}
+const canvas=E('graphCanvas');canvas.style.cssText='';canvas.replaceChildren();graphData=buildMihanGraph(report,s,closed);const audited=auditStockGraph(report,s,graphData);addProblemChildren(graphData);
 cy=window.cytoscape({container:E('graphCanvas'),elements:graphData.elements,layout:{name:'preset'},minZoom:0.08,maxZoom:3.5,boxSelectionEnabled:false,style:[
-{selector:'node',style:{'label':'data(label)','background-color':'#e6edf5','border-width':2,'border-color':'#8ba1b8','shape':'round-rectangle','width':155,'height':60,'text-wrap':'wrap','text-max-width':145,'font-family':'Tahoma, Arial, sans-serif','font-size':13,'text-valign':'center','text-halign':'center','color':'#172c42','padding':5}},
+{selector:'node',style:{'label':'data(label)','background-color':'#f1f5f9','border-width':2,'border-color':'#94a3b8','shape':'round-rectangle','width':190,'height':82,'text-wrap':'wrap','text-max-width':184,'font-family':'Tahoma, Arial, sans-serif','font-size':13,'text-valign':'center','text-halign':'center','color':'#172c42','padding':7}},
 {selector:'node[kind = "stock"]',style:{'background-color':'#dbeafe','border-color':'#2563eb','width':188,'height':78}},
 {selector:'node[kind = "stockzero"]',style:{'background-color':'#dcfce7','border-color':'#16a34a','width':188,'height':78}},
 {selector:'node[kind = "review"]',style:{'background-color':'#fef3c7','border-color':'#b45309','width':188,'height':78}},
 {selector:'node[kind = "inbound"]',style:{'background-color':'#ccfbf1','border-color':'#0f766e'}},
-{selector:'node[kind = "receipt"]',style:{'background-color':'#fef3c7','border-color':'#d97706'}},
+{selector:'node[kind = "receipt"]',style:{'background-color':'#fef3c7','border-color':'#d97706','height':99,'width':196,'text-max-width':188}},
 {selector:'node[kind = "sale"]',style:{'background-color':'#e0f2fe','border-color':'#0284c7'}},
 {selector:'node:selected',style:{'border-width':4,'border-color':'#0f172a'}},
-{selector:'edge',style:{'width':1.6,'curve-style':'bezier','line-color':'#9aacc0','target-arrow-color':'#9aacc0','target-arrow-shape':'triangle'}},
+{selector:'node[issueCount > 0]',style:{'background-color':'#ffe0e0','border-color':'#c62828','border-width':3,'color':'#8b1d1d'}},
+{selector:'node[kind = "issue"]',style:{'background-color':'#c62828','border-color':'#8e1818','color':'#fff','width':155,'height':55,'font-size':11}},
+{selector:'.problem',style:{'line-color':'#d32f2f','target-arrow-color':'#d32f2f','line-style':'dashed','width':2.4}},
+{selector:'edge',style:{'width':1.6,'curve-style':'taxi','taxi-direction':'horizontal','taxi-turn':45,'line-color':'#8ca7c3','target-arrow-color':'#38689e','target-arrow-shape':'triangle','arrow-scale':1.45}},
 {selector:'.candidate',style:{'line-style':'dashed'}},
-{selector:'.proposed',style:{'line-color':'#3882ab','target-arrow-color':'#3882ab'}}
+{selector:'.proposed',style:{'line-color':'#3882ab','target-arrow-color':'#3882ab'}},
+{selector:'node.alternative',style:{'background-color':'#edf0f4','border-color':'#9aa8b8','color':'#66788b'}},
+{selector:'edge.alternative, edge.alternative-link',style:{'line-style':'dashed','line-color':'#a6b2bf','target-arrow-color':'#a6b2bf','width':1.3}},
+{selector:'node.best',style:{'background-color':'#dcfce7','border-color':'#15803d','border-width':3,'color':'#14532d'}},
+{selector:'edge.best',style:{'line-style':'solid','line-color':'#15803d','target-arrow-color':'#15803d','width':3.2}},
+{selector:'node.perfect',style:{'background-color':'#bbf7d0','border-color':'#065f46','border-width':4,'color':'#064e3b'}},
+{selector:'edge.perfect',style:{'line-style':'solid','line-color':'#065f46','target-arrow-color':'#065f46','width':4.5}}
 ]});
-cy.on('tap','node',evt=>showDetails(evt.target.id()));
-layout();E('graphStatus').textContent=fa(graphData.elements.filter(x=>x.group==='nodes').length)+' گره در این درخت · اتصال‌ها پیشنهادی هستند؛ ثبت قطعی نیست.';
-if(!graphData.details[selectedNode])selectedNode='stock';showDetails(selectedNode);
+cy.on('tap','node',evt=>{const id=evt.target.id();if(overview&&id.startsWith('overview:stock:')){const target=id.slice('overview:stock:'.length);if(roots.some(x=>String(x._id)===target)){selected=target;const chooser=E('graphStock');if(chooser)chooser.value=selected;overview=false;closed.clear();selectedNode='stock';const button=E('graphOverview');if(button)button.textContent='نمای کلی همه انبارها';render();}return;}showDetails(id)});
+layout();E('graphStatus').textContent='انبار ← سند آیمد ← رسید سپیدار ← فروش | '+fa(graphData.summary?.perfectRoutes||0)+' ردیف فروش با برابری هر چهار مقدار (سبز پررنگ) · '+fa(graphData.summary?.bestRoutes||0)+' فروش منتخب · '+fa(graphData.summary?.alternatives||0)+' مسیر جایگزین · '+fa(audited.count)+' هشدار. رنگ به معنی تأیید رسمی آیمد نیست.';
+if(!graphData.details[selectedNode])selectedNode=overview?'overview:root':'stock';showDetails(selectedNode);
 const item=cy.getElementById(selectedNode);if(item.length)item.select();
 }
-function refresh(data,filtered){storedReport=data;storedRoots=filtered||[];report=liveReport||data;const search=(E('search')?.value||'').trim().toLowerCase(),mode=E('filter')?.value||'all';const use=new Map();for(const a of report.allocation||[]){const k=String(a.stock_id);use.set(k,(use.get(k)||0)+Number(a.qty||0))}const eligible=(liveReport?report.stock:storedRoots).map(r=>({...r,allocated:use.get(String(r._id))||0,projected_remaining:Number(r.remaining)-(use.get(String(r._id))||0)}));roots=eligible.filter(r=>Number(r.remaining)>0&&(mode==='all'||(mode==='allocated'?r.allocated>0:!r.allocated))&&(!search||[r.inventory_code,r.irc,r.item_name,r.issuer].join(' ').toLowerCase().includes(search)||(report.allocation||[]).some(a=>String(a.stock_id)===String(r._id)&&[a.invoice_no,a.purchase_no,a.customer,a.receipt_id].join(' ').toLowerCase().includes(search))||((report.inbound_by_stock||{})[r._id]||[]).some(a=>String(a.document_no||'').toLowerCase().includes(search))));const sel=E('graphStock');if(!sel)return;const previous=selected;sel.replaceChildren();for(const r of roots){const opt=el('option',String(r.inventory_code)+' | '+String(r.item_name||'')+' | مانده '+fa(r.remaining));opt.value=String(r._id);sel.append(opt)}selected=roots.some(x=>String(x._id)===previous)?previous:String(roots[0]?._id||'');if(previous!==selected){closed.clear();selectedNode='stock'}sel.value=selected;render();E('graphSource').textContent=liveReport?'اطلاعات زنده · تاریخ گزارش '+(liveReport.summary?.snapshot||''):'گزارش ذخیره‌شده · تاریخ گزارش '+(data.summary?.snapshot||'');if(!liveAttempted){liveAttempted=true;loadLive()}}
-async function loadLive(){if(livePending)return;livePending=true;const b=E('graphLiveRefresh');b.disabled=true;try{const r=await fetch('/api/mihan-graph',{credentials:'same-origin',cache:'no-store'});if(!r.ok)throw Error();const d=await r.json();if(d.source!=='live'||!Array.isArray(d.stock)||!Array.isArray(d.allocation))throw Error();liveReport=d;if(storedReport)refresh(storedReport,storedRoots)}catch{liveReport=null;if(storedReport)refresh(storedReport,storedRoots);E('graphSource').textContent='گزارش ذخیره‌شده · اتصال زنده در دسترس نیست'}finally{livePending=false;b.disabled=false}}
-function init(){if(!E('graphCanvas'))return;E('graphLiveRefresh').onclick=loadLive;E('graphStock').onchange=()=>{selected=E('graphStock').value;closed.clear();selectedNode='stock';render()};E('graphFit').onclick=()=>{if(cy){cy.resize();cy.fit(undefined,32)}};for(const [id,factor] of [['graphZoomIn',1.3],['graphZoomOut',1/1.3]])E(id).onclick=()=>{if(cy)cy.zoom({level:Math.max(cy.minZoom(),Math.min(cy.maxZoom(),cy.zoom()*factor)),renderedPosition:{x:cy.width()/2,y:cy.height()/2}})};
+function refresh(data,filtered){storedReport=data;storedRoots=filtered||[];report=liveReport||data;const search=(E('search')?.value||'').trim().toLowerCase(),mode=E('filter')?.value||'all';const use=new Map();for(const a of report.allocation||[]){const k=String(a.stock_id);use.set(k,(use.get(k)||0)+Number(a.qty||0))}const eligible=(Array.isArray(report.stock)?report.stock:storedRoots).map(r=>({...r,allocated:use.get(String(r._id))||0,projected_remaining:Number(r.remaining)-(use.get(String(r._id))||0)}));allRoots=eligible.filter(r=>Number(r.remaining)>0);roots=allRoots.filter(r=>(mode==='all'||(mode==='allocated'?r.allocated>0:!r.allocated))&&(!search||[r.inventory_code,r.irc,r.item_name,r.issuer].join(' ').toLowerCase().includes(search)||(report.allocation||[]).some(a=>String(a.stock_id)===String(r._id)&&[a.invoice_no,a.purchase_no,a.customer,a.receipt_id].join(' ').toLowerCase().includes(search))||((report.inbound_by_stock||{})[r._id]||[]).some(a=>String(a.document_no||'').toLowerCase().includes(search))));const sel=E('graphStock');if(!sel)return;const previous=selected;sel.replaceChildren();for(const r of roots){const opt=el('option',String(r.inventory_code)+' | '+String(r.item_name||'')+' | مانده '+fa(r.remaining));opt.value=String(r._id);sel.append(opt)}selected=roots.some(x=>String(x._id)===previous)?previous:String(roots[0]?._id||'');if(previous!==selected){closed.clear();selectedNode='stock'}sel.value=selected;render();E('graphSource').textContent=liveReport?'گزارش فعال ثبت‌شده · تاریخ داده '+(liveReport.summary?.snapshot||''):'گزارش ذخیره‌شده · تاریخ داده '+(data.summary?.snapshot||'');if(!liveAttempted)liveAttempted=true}
+async function loadLive(){
+  if(livePending)return;
+  const b=E('graphLiveRefresh'),source=E('graphSource');
+  livePending=true;
+  b.disabled=true;
+  const previous=b.textContent;
+  b.textContent='در حال دریافت تازه‌ترین گزارش…';
+  source.textContent='در حال خواندن آخرین گزارش فعال انبار و فروش از سامانه…';
+  try {
+    const response=await fetch('/api/mihan-graph?ts='+Date.now(),{
+      credentials:'same-origin',cache:'no-store',headers:{accept:'application/json'}
+    });
+    const payload=await response.json().catch(()=>({}));
+    if(!response.ok)throw Error(payload.error||'دسترسی به گزارش به‌روزرسانی ممکن نیست');
+    if(payload.source!=='database'||!Array.isArray(payload.stock)||!Array.isArray(payload.allocation))
+      throw Error('گزارش دریافت‌شده کامل نیست');
+    liveReport=payload;
+    if(storedReport)refresh(storedReport,storedRoots);
+    const run=String(payload.run_id||payload.summary?.run_id||'گزارش فعال');
+    const snapshot=String(payload.summary?.snapshot||'تاریخ نامشخص');
+    const now=new Date().toLocaleString('fa-IR');
+    source.textContent='گزارش فعال '+run+' · تاریخ داده '+snapshot+' · آخرین دریافت '+now+' · بدون ورود خودکار فایل جدید';
+    E('graphStatus').textContent+=' · اطلاعات نمودار از آخرین گزارش ذخیره‌شده دوباره خوانده شد.';
+  }catch(error){
+    source.textContent='دریافت گزارش ناموفق: '+(error.message||'خطا')+'؛ داده‌های قبلی حذف نشدند.';
+  }finally{
+    livePending=false;b.disabled=false;b.textContent=previous;
+  }
+}
+function init(){if(!E('graphCanvas'))return;
+  const style=el('style');style.textContent="\n  .mihan-overview-bar{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:16px}\n  .mihan-overview-title{display:flex;flex-direction:column;gap:2px;color:#17436d}\n  .mihan-overview-title strong{font-size:16px}\n  .mihan-overview-title span,.mihan-overview-count{font-size:12px;color:#4b647b}\n  .mihan-overview-tree{max-height:none;direction:rtl}\n  .mihan-overview-supplier{background:#fff;border:1px solid #d7e1eb;border-right:4px solid #17639b;margin:11px 0;border-radius:9px;padding:6px 10px}\n  .mihan-overview-supplier>summary{cursor:pointer;display:flex;justify-content:space-between;gap:10px;align-items:center;padding:10px 6px;flex-wrap:wrap;color:#1c405d;list-style:disclosure-closed}\n  .mihan-overview-supplier>summary span{font-size:12px;color:#55768d}\n  .mihan-overview-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(205px,1fr));gap:9px;padding:8px 2px 13px}\n  .mihan-overview-item{display:flex;flex-direction:column;gap:4px;min-height:106px;direction:rtl;text-align:right;color:#233850;white-space:normal;background:#f7fbff;border:1px solid #bfcee0;border-right:4px solid #2975b2;border-radius:8px;padding:9px;cursor:pointer}\n  .mihan-overview-item:hover,.mihan-overview-item:focus-visible{outline:2px solid #1d659b;background:#e8f3ff}\n  .mihan-overview-item strong{font-size:13px}\n  .mihan-overview-item span{font-size:12px;overflow-wrap:anywhere}\n  .mihan-overview-item small{font-size:11px;color:#4b667a}\n  ";document.head.append(style);const overviewButton=el('button','نمای تک‌کد انبار');overviewButton.id='graphOverview';overviewButton.type='button';const fit=E('graphFit');fit?.parentNode?.insertBefore(overviewButton,fit);overviewButton.onclick=()=>{overview=!overview;closed.clear();selectedNode=overview?'overview:root':'stock';overviewButton.textContent=overview?'نمای تک‌کد انبار':'نمای کلی همه انبارها';render();};E('graphLiveRefresh').onclick=loadLive;E('graphStock').onchange=()=>{selected=E('graphStock').value;overview=false;const b=E('graphOverview');if(b)b.textContent='نمای کلی همه انبارها';closed.clear();selectedNode='stock';render()};E('graphFit').onclick=()=>{if(cy){cy.resize();cy.fit(undefined,32)}};for(const [id,factor] of [['graphZoomIn',1.3],['graphZoomOut',1/1.3]])E(id).onclick=()=>{if(cy)cy.zoom({level:Math.max(cy.minZoom(),Math.min(cy.maxZoom(),cy.zoom()*factor)),renderedPosition:{x:cy.width()/2,y:cy.height()/2}})};
 E('graphBranch').onclick=()=>{if(!selectedNode)return;if(closed.has(selectedNode))closed.delete(selectedNode);else closed.add(selectedNode);render()};
-E('graphExpand').onclick=()=>{closed.clear();render()};
+E('graphExpand').onclick=()=>{closed.clear();if(overview){cy?.fit(undefined,36);return;}render()};
 E('graphList').onchange=()=>{E('roots').hidden=!E('graphList').checked;E('graphPanel').hidden=E('graphList').checked;if(!E('graphList').checked)requestAnimationFrame(()=>{if(cy){cy.resize();cy.fit(undefined,32)}else render()})};
 E('roots').hidden=true;
 document.querySelector('[data-tab="tree"]')?.addEventListener('click',()=>requestAnimationFrame(()=>{if(cy&&!E('graphPanel').hidden){cy.resize();cy.fit(undefined,32)}}));

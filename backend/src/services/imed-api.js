@@ -125,6 +125,67 @@ export async function api(request,env){
  const user=await actor(request,env);
  if(!user)return json({error:'برای ذخیره ابری ابتدا وارد حساب مدیریت شوید.'},401);
  if(u.pathname==='/api/session'&&request.method==='GET')return json({ok:true,role:user.role});
+
+ // Append IMED inbound distribution documents; duplicate *document numbers* are skipped
+ // as a group, while multiple product lines within one NEW document are preserved.
+ if(u.pathname==='/api/imed-inbound'&&(request.method==='GET'||request.method==='POST')){
+  if(user.role!=='admin')return json({error:'دسترسی مدیر لازم است'},403);
+  const tables=await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('mihan_inbound_lines','mihan_inbound_default_20261210')").all();
+  const has=new Set(tables.results.map(x=>x.name));
+  const inboundTable=has.has('mihan_inbound_lines')?'mihan_inbound_lines':has.has('mihan_inbound_default_20261210')?'mihan_inbound_default_20261210':null;
+  if(!inboundTable)return json({error:'جدول اسناد دریافتی در این پایگاه موجود نیست؛ واردسازی متوقف شد'},503);
+  if(request.method==='GET'){
+   const rows=await env.DB.prepare("SELECT json_extract(payload,'$.document_no') AS document_no,COUNT(*) AS lines FROM "+inboundTable+" WHERE json_valid(payload)=1 AND json_extract(payload,'$.document_no') IS NOT NULL GROUP BY document_no ORDER BY document_no").all();
+   return json({ok:true,documents:rows.results.map(x=>({document_no:x.document_no,lines:x.lines}))});
+  }
+  if(Number(request.headers.get('content-length')||0)>300000)return json({error:'حجم درخواست بیش از حد مجاز است'},413);
+  let p;try{p=await request.json()}catch{return json({error:'ساختار JSON نادرست است'},400)}
+  if(!Array.isArray(p.rows)||!p.rows.length||p.rows.length>100||!str(p.filename)||str(p.filename).length>200)
+   return json({error:'۱ تا ۱۰۰ ردیف معتبر در هر بخش فایل لازم است'},400);
+  const normDocument=x=>str(x).replace(/[۰-۹]/g,c=>String('۰۱۲۳۴۵۶۷۸۹'.indexOf(c))).replace(/[٠-٩]/g,c=>String('٠١٢٣٤٥٦٧٨٩'.indexOf(c))).replace(/[\\s,،]/g,'');
+  const groups=new Map(),errors=[];
+  for(let i=0;i<p.rows.length;i++){
+   const row=p.rows[i]||{},number=normDocument(row.document_no),qty=num(row.qty),price=num(row.unit_price_rial);
+   if(!/^\\d{4,20}$/.test(number)||qty===null||qty<=0||!Number.isFinite(qty)||price!==null&&price<0){
+    errors.push({row:i+1,reason:'شماره سند یا تعداد/فی نامعتبر'});continue;
+   }
+   if(!groups.has(number))groups.set(number,[]);
+   groups.get(number).push({...row,document_no:number,qty,unit_price_rial:price,source_file:str(p.filename).slice(0,200)});
+  }
+  // Never partially import a document when a row within that document is invalid.
+  if(errors.length)return json({error:'بعضی ردیف‌ها نامعتبرند؛ هیچ سندی ذخیره نشد',errors},422);
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS mihan_inbound_document_registry(document_no TEXT PRIMARY KEY,import_hash TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
+  let importedDocuments=0,importedLines=0;const duplicates=[];
+  for(const [documentNo,rows] of groups){
+   const hash=await sha256(JSON.stringify({documentNo,rows:rows.map(r=>({
+     document_no:r.document_no,irc:r.irc||'',qty:r.qty,model:r.model||'',product_name:r.product_name||'',unit_price_rial:r.unit_price_rial,issue_date:r.issue_date||'',distribution_date:r.distribution_date||''
+   }))}));
+   const prefix='imed_upload_'+hash.slice(0,24)+'_';
+   const claim=env.DB.prepare("INSERT OR IGNORE INTO mihan_inbound_document_registry(document_no,import_hash) SELECT ?,? WHERE NOT EXISTS (SELECT 1 FROM "+inboundTable+" WHERE json_valid(payload)=1 AND json_extract(payload,'$.document_no')=? LIMIT 1)").bind(documentNo,hash,documentNo);
+   const actions=[claim];
+   for(let i=0;i<rows.length;i++){
+    const r=rows[i];const lineId=prefix+i;
+    const validApproval=r.approved===true||r.approved===false?r.approved:null;
+    const payload={_id:lineId,document_id:'imed_'+documentNo,
+      source_row:num(r.source_row)||i+1,document_no:documentNo,issue_date:str(r.issue_date),
+      distribution_date:str(r.distribution_date)||null,distribution_date_source:'uploaded document',
+      distribution_date_status:str(r.distribution_date)?'provided':'not_provided',
+      status:str(r.status),approved:validApproval,issuer:str(r.issuer),irc:str(r.irc),product_name:str(r.product_name),
+      model:str(r.model),gtin:str(r.gtin),legal_company:str(r.legal_company),
+      country:str(r.country),distinction:str(r.distinction),qty:r.qty,unit_price_rial:r.unit_price_rial,
+      provider_type:str(r.provider_type),source_file:str(p.filename)};
+    // The claim hash prevents concurrent/changed uploads from changing or duplicating a document.
+    actions.push(env.DB.prepare("INSERT OR IGNORE INTO "+inboundTable+"(line_id,distribution_date,distribution_qty,payload) SELECT ?,?,?,? WHERE EXISTS (SELECT 1 FROM mihan_inbound_document_registry WHERE document_no=? AND import_hash=?)")
+      .bind(lineId,str(r.distribution_date)||null,r.qty,JSON.stringify(payload),documentNo,hash));
+   }
+   await env.DB.batch(actions);
+   const got=await env.DB.prepare("SELECT COUNT(*) n FROM "+inboundTable+" WHERE line_id>=? AND line_id<?").bind(prefix,prefix+'~').first();
+   if(got?.n===rows.length){importedDocuments++;importedLines+=rows.length;}
+   else duplicates.push({document_no:documentNo,lines:rows.length});
+  }
+  return json({ok:true,imported_documents:importedDocuments,imported_lines:importedLines,duplicate_documents:duplicates,
+    note:'اسناد سپیدار و مانده رسمی انبار تغییر نکردند. تطبیق درخت باید جداگانه بازسازی شود.'});
+ }
  if(u.pathname==='/api/stats'&&request.method==='GET'){
   const [stock,documents]=await Promise.all([env.DB.prepare('SELECT COUNT(*) n FROM imed_virtual_stock_rows').first(),env.DB.prepare('SELECT COUNT(*) n FROM sepidar_documents').first()]);
   return json({ok:true,stock:stock.n,documents:documents.n});
