@@ -195,73 +195,96 @@ function layout(){
   if(count<=18)cy.fit(undefined,35);
   else {cy.zoom(.75);cy.center(cy.getElementById('stock'));}
 }
-function renderOverview(){
-  if(cy){cy.destroy();cy=null}
-  graphData=null;
-  const canvas=E('graphCanvas');
-  if(!canvas)return;
-  canvas.replaceChildren();
-  canvas.style.cssText='direction:rtl;touch-action:auto;overflow-y:auto;padding:14px;background:#f8fafc;';
-  const bar=el('div');bar.className='mihan-overview-bar';
-  const pos=allRoots.filter(x=>Number(x.remaining)>0);
-  const total=pos.reduce((s,x)=>s+Number(x.remaining||0),0);
-  const withSale=pos.filter(x=>Number(x.allocated||0)>0).length;
-  const title=el('div');title.className='mihan-overview-title';title.append(
-    el('strong','همه کدهای انبار مجازی با باقی‌مانده مثبت'),
-    el('span',fa(pos.length)+' کد · جمع باقی‌مانده '+fa(total)+' عدد · '+fa(withSale)+' کد دارای فروش پیشنهادی')
-  );bar.append(title);
-  const search=el('input');search.type='search';search.id='mihanOverviewSearch';
-  search.placeholder='جست‌وجوی کد انبار، کالا، IRC یا تأمین‌کننده';
-  search.setAttribute('aria-label','جست‌وجوی همه کدهای انبار');
-  search.style.cssText='width:100%;max-width:440px;min-width:170px;direction:rtl';
-  bar.append(search);canvas.append(bar);
-  const content=el('div');content.className='mihan-overview-tree';canvas.append(content);
-  const openStock=x=>{
-    selected=String(x._id);overview=false;
-    const outerSearch=E('search'),filter=E('filter');
-    if(outerSearch)outerSearch.value='';
-    if(filter)filter.value='all';
-    const btn=E('graphOverview');if(btn)btn.textContent='نمای کلی همه انبارها';
-    closed.clear();selectedNode='stock';
-    // Reset page filters so a selected item cannot disappear from the detail list.
-    if(storedReport)refresh(storedReport,storedRoots);
-    else {roots=allRoots;render();}
-  };
-  function draw(q=''){
-    content.replaceChildren();
-    const matches=pos.filter(x=>[x.inventory_code,x.item_name,x.irc,x.issuer].join(' ').toLowerCase().includes(q.toLowerCase().trim()));
-    const counter=el('div',fa(matches.length)+' کد از '+fa(pos.length)+' کد با باقی‌مانده مثبت');
-    counter.className='mihan-overview-count';content.append(counter);
-    const grouped=new Map();
-    for(const x of matches){const key=String(x.issuer||'تأمین‌کننده نامشخص');
-      if(!grouped.has(key))grouped.set(key,[]);
-      grouped.get(key).push(x);}
-    for(const [supplier,items] of [...grouped].sort((a,b)=>a[0].localeCompare(b[0],'fa'))){
-      const section=el('details');section.className='mihan-overview-supplier';
-      // With an active search show all matching nodes; otherwise keep large trees folded.
-      section.open=true; // Every qualifying stock code is visible in the scrollable overview; groups stay collapsible.
-      const header=el('summary');header.append(el('strong',supplier));
-      const amount=items.reduce((a,b)=>a+Number(b.remaining||0),0);
-      header.append(el('span',fa(items.length)+' کد · باقی‌مانده '+fa(amount)));
-      section.append(header);
-      const grid=el('div');grid.className='mihan-overview-grid';
-      items.sort((a,b)=>String(a.inventory_code||'').localeCompare(String(b.inventory_code||''),'fa',{numeric:true}));
-      for(const x of items){
-        const button=el('button');button.type='button';button.className='mihan-overview-item';
-        button.append(el('strong','کد انبار '+String(x.inventory_code||'نامشخص')),
-          el('span',String(x.item_name||'کالای بدون شرح')),
-          el('small','باقی‌مانده: '+fa(x.remaining)+' عدد | فروش پیشنهادی: '+fa(x.allocated||0)+' عدد'),
-          el('small',quickAuditStock(report,x).length?'⚠ '+quickAuditStock(report,x).join('، '):'ارتباط‌های پیشنهادی؛ بازبینی آیمد باقی است'));
-        button.onclick=()=>openStock(x);grid.append(button);
-      }
-      section.append(grid);content.append(section);
+function addProblemChildren(part){
+  const nodes=part.elements.filter(e=>e.group==='nodes');
+  for(const node of nodes){
+    if(!(node.data.issueCount>0))continue;
+    const parent=node.data.id,detail=part.details[parent],groups=new Map();
+    if(!detail)continue;
+    for(const [field,reason] of detail.fields){
+      const m=String(field).match(/^علت\s+\d+\s+ـ\s+(.+)$/);
+      if(!m)continue;
+      if(!groups.has(m[1]))groups.set(m[1],[]);
+      groups.get(m[1]).push(String(reason||'نیازمند بررسی'));
     }
-    if(!matches.length)content.append(el('p','هیچ کد انباری با این عبارت پیدا نشد.'));
+    let index=0;
+    for(const [category,reasons] of groups){
+      const child='issue:'+parent+':'+index++;
+      part.elements.push({group:'nodes',data:{id:child,kind:'issue',issueCount:reasons.length,label:'⚠ '+category}});
+      part.elements.push({group:'edges',data:{id:'edge:'+child,source:parent,target:child},classes:'problem'});
+      part.details[child]={label:'⚠ '+category,kind:'issue',fields:[['نوع مشکل',category],...reasons.map((r,i)=>['علت '+(i+1),r])]};
+    }
   }
-  search.oninput=()=>draw(search.value);
-  draw();
-  E('graphStatus').textContent='نمای کلی کامل '+fa(pos.length)+' کد با باقی‌مانده مثبت. فهرست را پایین ببرید یا جست‌وجو کنید؛ روی هر کد بزنید تا درخت چهارسطحی نمایش داده شود.';
-  E('graphDetails').replaceChildren(el('p','نمای کلی مرتب است. روی هر کد انبار بزنید تا سند آیمد، رسید سپیدار و فاکتورهای فروش همان کد را ببینید.'));
+}
+function buildAllStockGraph(data,stocks){
+  const out={elements:[],details:{},roots:[],stockCount:0,problems:0,categories:{},saleNodes:0};
+  const sorted=stocks.filter(x=>Number(x.remaining)>0).slice().sort((a,b)=>String(a.inventory_code||'').localeCompare(String(b.inventory_code||''),'fa',{numeric:true}));
+  for(const stock of sorted){
+    const part=buildMihanGraph(data,stock,new Set()),audit=auditStockGraph(data,stock,part);
+    addProblemChildren(part);
+    const prefix='all:'+String(stock._id)+':';
+    out.roots.push(prefix+'stock');
+    for(const old of part.elements){
+      const e={...old,data:{...old.data}};
+      e.data.id=prefix+e.data.id;
+      if(e.group==='edges'){e.data.source=prefix+e.data.source;e.data.target=prefix+e.data.target}
+      else if(e.data.kind==='sale')out.saleNodes++;
+      out.elements.push(e);
+    }
+    for(const [id,detail] of Object.entries(part.details))out.details[prefix+id]=detail;
+    out.stockCount++;
+    out.problems+=audit.count;
+    for(const [key,n] of Object.entries(audit.categories))out.categories[key]=(out.categories[key]||0)+n;
+  }
+  return out;
+}
+function layoutAllStocks(){
+  if(!cy||!graphData?.roots?.length)return;
+  const children=new Map(),kinds=new Map(),positions=new Map();
+  for(const e of graphData.elements)if(e.group==='nodes'){children.set(e.data.id,[]);kinds.set(e.data.id,e.data.kind)}
+  for(const e of graphData.elements)if(e.group==='edges')children.get(e.data.source)?.push(e.data.target);
+  const x={stock:1360,stockzero:1360,review:1360,inbound:1030,receipt:700,sale:370};
+  let leaves=0;
+  function place(id,parentX=1360){
+    const ys=(children.get(id)||[]).map(child=>place(child,x[kinds.get(id)]??parentX));
+    const y=ys.length?(ys[0]+ys[ys.length-1])/2:105+(leaves++)*108;
+    const kind=kinds.get(id),nx=kind==='issue'?parentX-150:(x[kind]??1360);
+    positions.set(id,{x:nx,y});return y;
+  }
+  for(const root of graphData.roots){place(root);leaves+=1}
+  cy.layout({name:'preset',animate:false,fit:false,positions:node=>positions.get(node.id())||{x:1360,y:100}}).run();
+  cy.fit(undefined,36);
+}
+function renderOverview(){
+  const positive=allRoots.filter(x=>Number(x.remaining)>0);
+  if(!positive.length){E('graphStatus').textContent='کد انباری با باقی‌مانده مثبت یافت نشد';return}
+  if(typeof window.cytoscape!=='function'){E('graphStatus').textContent='گراف بارگذاری نشد';return}
+  if(cy){cy.destroy();cy=null}
+  const canvas=E('graphCanvas');if(!canvas)return;
+  canvas.replaceChildren();
+  canvas.style.cssText='height:76vh;min-height:480px;background:#f6f9ff;direction:ltr';
+  graphData=buildAllStockGraph(report,positive);
+  const style=[
+    {selector:'node',style:{'label':'data(label)','background-color':'#dceaff','border-color':'#3573b5','border-width':2,'shape':'round-rectangle','width':180,'height':70,'text-wrap':'wrap','text-max-width':174,'font-family':'Tahoma, Arial, sans-serif','font-size':12,'color':'#173553','text-valign':'center','text-halign':'center','padding':5,'min-zoomed-font-size':8}},
+    {selector:'node[kind = "inbound"]',style:{'background-color':'#dff5f2','border-color':'#14876e'}},
+    {selector:'node[kind = "receipt"]',style:{'background-color':'#fff0cb','border-color':'#c48725'}},
+    {selector:'node[kind = "sale"]',style:{'background-color':'#eae5ff','border-color':'#7662b9'}},
+    {selector:'node[issueCount > 0]',style:{'background-color':'#ffe0e0','border-color':'#c62828','border-width':3,'color':'#8b1d1d'}},
+    {selector:'node[kind = "issue"]',style:{'background-color':'#c62828','border-color':'#8e1818','color':'#fff','width':155,'height':55,'font-size':11}},
+    {selector:'node:selected',style:{'border-width':5,'border-color':'#111827'}},
+    {selector:'edge',style:{'curve-style':'taxi','taxi-direction':'horizontal','width':1.4,'line-color':'#8eacc6','target-arrow-color':'#587eae','target-arrow-shape':'triangle','arrow-scale':1.2}},
+    {selector:'.candidate',style:{'line-style':'dashed'}},
+    {selector:'.proposed',style:{'line-color':'#7f70ba','target-arrow-color':'#7f70ba'}},
+    {selector:'.problem',style:{'line-style':'dashed','line-color':'#d32f2f','target-arrow-color':'#d32f2f','width':2.4}}
+  ];
+  cy=window.cytoscape({container:canvas,elements:graphData.elements,layout:{name:'preset'},style,
+    minZoom:.0001,maxZoom:5,boxSelectionEnabled:false,pixelRatio:1,wheelSensitivity:.15,hideEdgesOnViewport:true,textureOnViewport:true});
+  cy.on('tap','node',event=>showDetails(event.target.id()));
+  layoutAllStocks();
+  E('graphStatus').textContent='گراف کاملِ '+fa(graphData.stockCount)+' کد انبار با باقی‌مانده مثبت، '+fa(graphData.saleNodes)+' ردیف فروش، '+fa(graphData.problems)+' هشدار. گره و فرزند قرمز = مورد مشکوک یا مشکل‌دار؛ برای خواندن بزرگ‌نمایی کنید.';
+  E('graphDetails').replaceChildren(el('h4','راهنمای درخت کلی'),el('p','از راست به چپ: انبار مجازی (آبی)، سند آیمد (سبزآبی)، رسید سپیدار (زرد)، فروش (بنفش). گره‌های دارای ایراد و فرزندان هشدار قرمزند. همه شاخه‌ها باز هستند.'));
+  const cats=Object.entries(graphData.categories).sort((a,b)=>b[1]-a[1]);
+  if(cats.length)E('graphDetails').append(el('p','دلایل هشدار: '+cats.slice(0,12).map(([k,n])=>k+' '+fa(n)).join('، ')));
   E('graphBranch').disabled=true;
 }
 
@@ -381,7 +404,7 @@ function showDetails(id){const d=graphData?.details[id];selectedNode=id||'';cons
 function render(){if(overview){renderOverview();return;}const s=roots.find(x=>String(x._id)===selected);if(!s){if(cy){cy.destroy();cy=null}E('graphStatus').textContent='کد انباری با این فیلتر پیدا نشد.';E('graphDetails').replaceChildren();E('graphBranch').disabled=true;return}
 if(typeof window.cytoscape!=='function'){E('graphStatus').textContent='نمای گرافیکی در دسترس نیست. از نمای فهرستی استفاده کنید.';E('graphList').checked=true;E('roots').hidden=false;return}
 if(cy){cy.destroy();cy=null}
-const canvas=E('graphCanvas');canvas.style.cssText='';canvas.replaceChildren();graphData=buildMihanGraph(report,s,closed);const audited=auditStockGraph(report,s,graphData);
+const canvas=E('graphCanvas');canvas.style.cssText='';canvas.replaceChildren();graphData=buildMihanGraph(report,s,closed);const audited=auditStockGraph(report,s,graphData);addProblemChildren(graphData);
 cy=window.cytoscape({container:E('graphCanvas'),elements:graphData.elements,layout:{name:'preset'},minZoom:0.08,maxZoom:3.5,boxSelectionEnabled:false,style:[
 {selector:'node',style:{'label':'data(label)','background-color':'#f1f5f9','border-width':2,'border-color':'#94a3b8','shape':'round-rectangle','width':190,'height':82,'text-wrap':'wrap','text-max-width':184,'font-family':'Tahoma, Arial, sans-serif','font-size':13,'text-valign':'center','text-halign':'center','color':'#172c42','padding':7}},
 {selector:'node[kind = "stock"]',style:{'background-color':'#dbeafe','border-color':'#2563eb','width':188,'height':78}},
@@ -391,7 +414,9 @@ cy=window.cytoscape({container:E('graphCanvas'),elements:graphData.elements,layo
 {selector:'node[kind = "receipt"]',style:{'background-color':'#fef3c7','border-color':'#d97706'}},
 {selector:'node[kind = "sale"]',style:{'background-color':'#e0f2fe','border-color':'#0284c7'}},
 {selector:'node:selected',style:{'border-width':4,'border-color':'#0f172a'}},
-{selector:'node[issueCount > 0]',style:{'border-color':'#b45309','border-width':3}},
+{selector:'node[issueCount > 0]',style:{'background-color':'#ffe0e0','border-color':'#c62828','border-width':3,'color':'#8b1d1d'}},
+{selector:'node[kind = "issue"]',style:{'background-color':'#c62828','border-color':'#8e1818','color':'#fff','width':155,'height':55,'font-size':11}},
+{selector:'.problem',style:{'line-color':'#d32f2f','target-arrow-color':'#d32f2f','line-style':'dashed','width':2.4}},
 {selector:'edge',style:{'width':1.6,'curve-style':'taxi','taxi-direction':'horizontal','taxi-turn':45,'line-color':'#8ca7c3','target-arrow-color':'#38689e','target-arrow-shape':'triangle','arrow-scale':1.45}},
 {selector:'.candidate',style:{'line-style':'dashed'}},
 {selector:'.proposed',style:{'line-color':'#3882ab','target-arrow-color':'#3882ab'}}
