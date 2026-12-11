@@ -237,7 +237,7 @@ function renderOverview(){
     for(const [supplier,items] of [...grouped].sort((a,b)=>a[0].localeCompare(b[0],'fa'))){
       const section=el('details');section.className='mihan-overview-supplier';
       // With an active search show all matching nodes; otherwise keep large trees folded.
-      section.open=Boolean(q)||grouped.size===1;
+      section.open=true; // Every qualifying stock code is visible in the scrollable overview; groups stay collapsible.
       const header=el('summary');header.append(el('strong',supplier));
       const amount=items.reduce((a,b)=>a+Number(b.remaining||0),0);
       header.append(el('span',fa(items.length)+' کد · باقی‌مانده '+fa(amount)));
@@ -257,7 +257,7 @@ function renderOverview(){
   }
   search.oninput=()=>draw(search.value);
   draw();
-  E('graphStatus').textContent='نمای کلی '+fa(pos.length)+' کد با باقی‌مانده مثبت. شاخهٔ تأمین‌کننده را باز کنید؛ با انتخاب کد، درخت چهارسطحی نمایش داده می‌شود.';
+  E('graphStatus').textContent='نمای کلی کامل '+fa(pos.length)+' کد با باقی‌مانده مثبت. فهرست را پایین ببرید یا جست‌وجو کنید؛ روی هر کد بزنید تا درخت چهارسطحی نمایش داده شود.';
   E('graphDetails').replaceChildren(el('p','نمای کلی مرتب است. روی هر کد انبار بزنید تا سند آیمد، رسید سپیدار و فاکتورهای فروش همان کد را ببینید.'));
   E('graphBranch').disabled=true;
 }
