@@ -202,10 +202,17 @@ def optimize(snapshot: dict, strict_seven: bool = False,
                 model.add(pick[i] <= var)
             lookup[stock_id, item_id] = var
 
-    exact, balanced, covered = {}, {}, {}
+    exact, balanced, covered, reachable = {}, {}, {}, {}
     for sid, stock in tables["stock"].items():
         count = used_source("stock", sid)
         covered[sid] = count
+        # Enforce an outcome for each inventory: maximize how many have at
+        # least one REAL eligible sale before spending the same quantity in
+        # only a few inventories. This boolean cannot be set optimistically.
+        reached = model.new_bool_var(f"covered_by_sales_{sid}")
+        model.add(count >= 1).only_enforce_if(reached)
+        model.add(count == 0).only_enforce_if(reached.Not())
+        reachable[sid] = reached
         doc_total = sum(tables["imed"][d]["qty"] * v for (s, d), v in doc_used.items()
                         if s == sid)
         receipt_total = sum(tables["receipt"][r]["original_qty"] * v
@@ -224,6 +231,7 @@ def optimize(snapshot: dict, strict_seven: bool = False,
 
     objectives = [
         ("full_four_level", sum(exact.values())),
+        ("inventories_with_real_sales", sum(reachable.values())),
         ("valid_reduction", sum(covered.values())),
         ("balanced_paths", sum(balanced.values())),
         # Once coverage is equal, a single complete source route is preferable
@@ -289,13 +297,21 @@ def optimize(snapshot: dict, strict_seven: bool = False,
                        "seven_checks_confirmed": bool(stock_paths) and not pending,
                        "status": ("perfect" if all_equal else
                                   "best" if is_balanced else
-                                  "provisional" if stock_paths else "unmatched")})
+                                  "provisional" if stock_paths else "unmatched"),
+                       "outcome": ("matched" if stock_paths else "needs-review"),
+                       "outcome_reason": (None if stock_paths else
+                           "No eligible source-backed sale path for this inventory; "
+                           "check documents, receiver, dates and TypeID manually"),
+                       "candidate_path_count": sum(1 for p in paths if p["stock_id"] == key)})
     return {
         "snapshot_id": snapshot.get("snapshot_id"),
         "status": "OPTIMAL" if certified else "FEASIBLE",
         "optimality_certified": certified, "phases": phases,
         "summary": {"stock_count": len(tables["stock"]),
                     "exact_four": sum(s["exact_four"] for s in stocks),
+                    "stock_with_sale": sum(bool(s["proposed_reduction"]) for s in stocks),
+                    "stock_needs_review": sum(not s["proposed_reduction"] for s in stocks),
+                    "outcome_count": len(stocks),
                     "proposed_reduction": sum(s["proposed_reduction"] for s in stocks),
                     "pending_live_checks": sum(bool(s["pending_checks"]) for s in stocks),
                     "operational_xml_ready": bool(chosen) and
