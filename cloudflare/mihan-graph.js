@@ -1037,9 +1037,10 @@ function improveGraphClaims(claims,capacity,invoiceOf,attempt,previous=[]){
   seed.forEach(add);if(preferCover){order.filter(c=>c.perfect).forEach(add);for(const c of order)if(!covered.has(c.root))add(c);}
   order.forEach(add);return out;
  };
- let best=pack(list,[],true),score=stats(best);
+ const retained=previous.length?pack([],previous.map(k=>keys.get(k)).filter(Boolean)):[];
+ let best=retained.length?retained:pack(list,[],true),score=stats(best);
  const accept=p=>{const s=stats(p);if(s.invoices>=score.invoices&&s.qty>=score.qty&&(s.invoices>score.invoices||s.qty>score.qty||s.rows>score.rows||(s.rows===score.rows&&s.perfect>score.perfect))){best=p;score=s;}};
- if(previous.length)accept(pack([],previous.map(k=>keys.get(k)).filter(Boolean)));
+ if(retained.length)accept(pack(list,[],true));
  const baseline={...score};if(attempt<=0)return {paths:best,score,baseline,trials:0};
  const options=new Map();for(const c of list)options.set(c.sale,(options.get(c.sale)||0)+1);
  let seed=(Math.imul(attempt,2654435761)>>>0)||1;const rand=()=>{seed^=seed<<13;seed^=seed>>>17;seed^=seed<<5;return(seed>>>0)/4294967296;};
