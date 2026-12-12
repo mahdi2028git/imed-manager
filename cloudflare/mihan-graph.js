@@ -107,6 +107,7 @@ function computeMatchCycle(report,reference){
  for(const g of grouped.values()){const a=g.a,inv=fiscalInvoiceKey(a),customer=norm(a.customer),id=norm(a.inventory_code),irc=norm(a.irc),d=date(a.invoice_date),s=stocks.get(id),c=byCustomer.get(customer),errors=[...g.pathIssues,...c.issues];const fields={TypeID:c.choice?norm(c.choice.type_id_candidate):'',ReceiverCode:c.choice?norm(c.choice.receiver_code):'',IRC:irc,Count:g.qty,RialPrice:Number(a.unit_price_rial),InvoiceNo:fiscalInvoice(a.invoice_no,a.invoice_date).id,InvoiceDate:d,InventoryID:id};
  if(!fields.InvoiceNo||!d||!positive(g.qty)||!positive(a.unit_price_rial)||!/^\d{16}$/.test(irc)||!/^\d+$/.test(id))errors.push('شماره، تاریخ، IRC، تعداد، فی یا کد انبار نامعتبر است');
  if(!s||ambiguous.has(id)||!positive(s.remaining)||norm(s.irc)!==irc)errors.push('کد انبار، IRC یا باقیمانده معتبر نیست');
+ if(s&&!date(s.entry_date))errors.push('تاریخ ورود انبار نامشخص یا نامعتبر است');
  if(s&&date(s.entry_date)&&d&&d<date(s.entry_date))errors.push('تاریخ فروش قبل از ورود انبار است');
  const row={fields,customer,paths:g.paths,errors,remaining:s?.remaining??null};if(!byInvoice.has(inv))byInvoice.set(inv,[]);byInvoice.get(inv).push(row);if(!used.has(id))used.set(id,[]);used.get(id).push(row);}
  for(const [id,rows] of used){const st=stocks.get(id);if(st&&positive(st.remaining)&&rows.reduce((n,r)=>n+r.fields.Count,0)>Number(st.remaining))for(const r of rows)r.errors.push('جمع تخصیص بیش از باقیمانده فعلی انبار است');}
@@ -146,6 +147,11 @@ function graphXmlSerialize(invoices,review){
  return '<?xml version="1.0" encoding="UTF-8"?>\n<QoutaList>\n'+(review?'<!-- فقط بررسی؛ برای آپلود آیمد استفاده نشود -->\n':'')+invoices.flatMap(inv=>inv.rows.map(r=>(review?'<!-- '+comment('فاکتور '+inv.invoice+'؛ '+[...new Set([...inv.errors,...r.errors])].join('؛ '))+' -->\n':'')+'<Qouta>'+keys.map(k=>'<'+k+'>'+esc(r.fields[k])+'</'+k+'>').join('')+'</Qouta>')).join('\n')+'\n</QoutaList>';
 }
 
+function graphXmlFileCheck(invoices,review,maxRows=3000,maxBytes=2000000){
+ const rows=invoices.reduce((n,i)=>n+(i.rows?.length||0),0),xml=graphXmlSerialize(invoices,review),bytes=new TextEncoder().encode(xml).length;
+ if(!rows||rows>maxRows||bytes>maxBytes)throw Error('فایل از سقف '+fa(maxRows)+' ردیف یا '+fa(maxBytes)+' بایت عبور می‌کند؛ از تقسیم فایل استفاده کنید.');
+ return {xml,rows,bytes};
+}
 function graphXmlBatchPlan(invoices,maxFiles=8,maxRows=3000,maxBytes=2000000){
  if(!Number.isInteger(maxFiles)||maxFiles<1||maxFiles>8)throw Error('تعداد فایل نامعتبر است');
  const ids=new Set(),enc=new TextEncoder(),groups=[[],[]];
@@ -239,12 +245,12 @@ function graphXmlFooter(){
     if(review==='batch'){
      const batches=graphXmlBatchPlan(inv);
      if(!batches.length){status.textContent+=' هیچ فاکتوری برای خروجی وجود ندارد.';return;}
-     const prepared=batches.map((b,i)=>{const xml=graphXmlSerialize(b.invoices,true),doc=new DOMParser().parseFromString(xml,'application/xml');if(doc.querySelector('parsererror'))throw Error('ساختار XML نامعتبر است');return {b,i,xml};});
+     const prepared=batches.map((b,i)=>{const {xml}=graphXmlFileCheck(b.invoices,true),doc=new DOMParser().parseFromString(xml,'application/xml');if(doc.querySelector('parsererror'))throw Error('ساختار XML نامعتبر است');return {b,i,xml};});
      for(const {b,i,xml} of prepared){const a=el('a',(i+1)+' · '+fa(b.invoices.length)+' فاکتور · '+fa(b.rows)+' ردیف');a.href=URL.createObjectURL(new Blob([xml],{type:'application/xml;charset=utf-8'}));a.download='MIHAN_'+String(i+1).padStart(2,'0')+'_REVIEW_ONLY.xml';links.append(a);}
      status.textContent+=' | '+fa(batches.length)+' فایل برای بررسی بر مبنای گزارش '+(base.summary?.snapshot||'بدون تاریخ')+'؛ این فایل‌ها برای آپلود تأیید نشده‌اند.';return;
     }
     if(!chosen.length){status.textContent+=' این گروه فاکتوری ندارد.';return;}
-    const xml=graphXmlSerialize(chosen,review);const doc=new DOMParser().parseFromString(xml,'application/xml');if(doc.querySelector('parsererror'))throw Error('ساختار XML نامعتبر است');
+    const {xml}=graphXmlFileCheck(chosen,review);const doc=new DOMParser().parseFromString(xml,'application/xml');if(doc.querySelector('parsererror'))throw Error('ساختار XML نامعتبر است');
     if(!confirm(review?'فایل بررسی ممکن است کد گیرنده ناقص یا تخصیص نامعتبر داشته باشد؛ در آیمد آپلود نکنید. دانلود شود؟':'فایل فقط بدون خطای محلی است؛ موجودی، مجوز عرضه و سابقه ثبت زنده کنترل نشده‌اند. دانلود شود؟'))return;
     const url=URL.createObjectURL(new Blob([xml],{type:'application/xml;charset=utf-8'}));const a=el('a');a.href=url;a.download=review?'MIHAN_GRAPH_REVIEW_ONLY.xml':'MIHAN_GRAPH_PRECHECK.xml';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
    }catch(e){status.textContent='خروجی تولید نشد: '+(e.message||'خطای بررسی');}finally{good.disabled=bad.disabled=batch.disabled=false;}

@@ -23,7 +23,7 @@ test('daily export requires current source versions, snapshot and previous XML r
 test('daily XML button blocks stale or different run while preserving review exports',()=>{
  assert.ok(source.includes("if(review===false&&(!freshness.ready_for_daily_xml||!sameRun))"))
  assert.ok(source.includes("const batches=graphXmlBatchPlan(inv)"))
- assert.ok(source.includes("graphXmlSerialize(b.invoices,true)"))
+ assert.ok(source.includes("graphXmlFileCheck(b.invoices,true)"))
  assert.ok(source.includes("_REVIEW_ONLY.xml"))
  assert.ok(server.includes("user.role!=='admin'"))
  assert.ok(server.includes("request.headers.get('origin')!==new URL(request.url).origin"))

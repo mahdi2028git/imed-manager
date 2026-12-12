@@ -18,7 +18,7 @@ test('default uses independent graphical trees, not the heavyweight canvas',()=>
  assert.match(source,/function render\(\)\{if\(overview\)renderStockDiagrams\(\);else renderSingleStockDiagram\(\);\}/)
  assert.match(source,/repeat\(5,minmax\(0,1fr\)\)/)
  assert.match(source,/const size=20/)
- assert.match(source,/const full=buildAllStockGraph\(base,/)
+ assert.match(source,/const full=matchingGraphFor\(base\)/)
 })
 
 test('diagram root uses real item name and positive inventory balance',()=>{

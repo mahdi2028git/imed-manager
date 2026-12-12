@@ -12,7 +12,7 @@ test('graph date override is an isolated working copy, and original date remains
 })
 test('TypeID is selected from active receiver coding only for XML',()=>{
  const a=load(),irc='1234567890123456';
- const stock=[{inventory_code:'123',irc,remaining:100}];
+ const stock=[{inventory_code:'123',irc,remaining:100,entry_date:'1405/01/01'}];
  const row={sale_line_id:'s1',stock_id:'st1',receipt_id:'r1',invoice_no:'1405_1',invoice_date:'1405/01/01',irc,inventory_code:'123',unit_price_rial:100,qty:1,customer:'داروخانه الف'};
  const ref={types:[{type_id:'6'}],receivers:[{receiver_code:'99',name:row.customer,status:'فعال',eligible_reference:1,type_id_candidate:'6'}]};
  const good=a.computeMatchCycle({stock,allocation:[row]},ref).invoices[0];
@@ -24,7 +24,7 @@ test('TypeID is selected from active receiver coding only for XML',()=>{
 test('two XML groups are invoice-disjoint and preserve fiscal invoice numbers',()=>{
  const a=load(),irc='1234567890123456';
  const row={sale_line_id:'s1',stock_id:'st1',receipt_id:'r1',invoice_no:'1398_1',invoice_date:'1398/01/01',irc,inventory_code:'123',unit_price_rial:100,qty:10,customer:'بیمارستان الف',receiver_code:'99'};
- const base={stock:[{inventory_code:'123',irc,remaining:100}],allocation:[row,{...row,sale_line_id:'s2',invoice_no:'1398_2',qty:2}]};
+ const base={stock:[{inventory_code:'123',irc,remaining:100,entry_date:'1398/01/01'}],allocation:[row,{...row,sale_line_id:'s2',invoice_no:'1398_2',qty:2}]};
  const ref={types:[{type_id:'2'}],receivers:[{receiver_code:'99',name:row.customer,status:'فعال',eligible_reference:1,type_id_candidate:'2'}]};
  const graph={elements:['s1','s2'].map(x=>({group:'nodes',data:{kind:'sale',id:'sale:'+x}})),exportClaims:[{sale:'sale:s1',stock_id:'st1',receipt:'receipt:r1',qty:10}]};
  const inv=a.graphXmlSplit(base,graph,{overrides:[]},ref),good=inv.filter(x=>x.ready),bad=inv.filter(x=>!x.ready);
@@ -35,7 +35,7 @@ test('two XML groups are invoice-disjoint and preserve fiscal invoice numbers',(
 })
 test('XML export uses original report and graph-only dates do not alter XML',()=>{
  assert.match(source,/const base=liveReport\|\|storedReport/);
- assert.match(source,/const full=buildAllStockGraph\(base,/);
+ assert.match(source,/const full=matchingGraphFor\(base\)/);
  assert.doesNotMatch(source,/graphSupply/);
 })
 
