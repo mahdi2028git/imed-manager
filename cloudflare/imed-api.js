@@ -47,9 +47,13 @@ export async function api(request,env){
   const token=str(p.token),hash=str(p.password_hash).toLowerCase(),salt=str(p.password_salt);
   if(!/^[a-f0-9]{64}$/.test(token)||!/^[a-f0-9]{64}$/.test(hash)||!/^[a-f0-9]{32,128}$/.test(salt))return json({error:'داده نامعتبر'},400);
   const key=await sha256(token);
-  const invitation=await env.DB.prepare('DELETE FROM user_invitations WHERE token_hash=? AND expires_at>? RETURNING email,role').bind(key,Date.now()).first().catch(()=>null);
-  if(!invitation)return json({error:'لینک منقضی یا استفاده شده است'},404);
-  await env.DB.prepare('INSERT INTO users(email,password_hash,password_salt,role) VALUES(?,?,?,?)').bind(invitation.email,hash,salt,invitation.role).run();
+  const now=Date.now();
+  // D1 batch is atomic: do not consume the invitation if account creation fails.
+  let results;try{results=await env.DB.batch([
+   env.DB.prepare('INSERT INTO users(email,password_hash,password_salt,role) SELECT email,?,?,role FROM user_invitations WHERE token_hash=? AND expires_at>?').bind(hash,salt,key,now),
+   env.DB.prepare('DELETE FROM user_invitations WHERE token_hash=? AND expires_at>?').bind(key,now)
+  ]);}catch(e){return json({error:'ثبت حساب انجام نشد؛ ممکن است ایمیل قبلاً ثبت شده باشد. لینک در صورت اعتبار همچنان قابل استفاده است.'},409);}
+  if(Number(results[0]?.meta?.changes)!==1)return json({error:'لینک منقضی یا استفاده شده است'},404);
   return json({ok:true});
  }
  if(u.pathname==='/api/password-reset/request'&&request.method==='POST'){
