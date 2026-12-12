@@ -6,8 +6,11 @@ const dailyMeta=f=>f&&DAILY_KINDS.has(f.kind)&&typeof f.version==='string'&&/^[a
 function mihanDailyState(files,active,now=new Date()){
  const required=['daily_sepidar','daily_stock_1','daily_stock_2','daily_stock_3','daily_inbound','daily_xml_results'];
  const byKind=new Map((files||[]).map(f=>[f.kind,f]));
- const missing=required.filter(k=>!byKind.has(k));
  const versions=active?.source_versions||{};
+ // A previously applied, content-addressed source remains valid until replaced.
+ // Stock and result freshness are still enforced by the active run below.
+ const reusable=required.filter(k=>!byKind.has(k)&&!!active?.run_id&&typeof versions[k]==='string'&&/^[a-f0-9]{64}$/.test(versions[k]));
+ const missing=required.filter(k=>!byKind.has(k)&&!reusable.includes(k));
  const changed=required.filter(k=>byKind.has(k)&&versions[k]!==byKind.get(k).version);
  const parts=Object.fromEntries(new Intl.DateTimeFormat('en-US-u-ca-persian-nu-latn',{timeZone:'Asia/Tehran',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now).map(p=>[p.type,p.value]));
  const today=parts.year+'/'+parts.month.padStart(2,'0')+'/'+parts.day.padStart(2,'0');
@@ -22,7 +25,7 @@ function mihanDailyState(files,active,now=new Date()){
  if(!applied&&!changed.length&&!missing.length)reasons.push('شناسه گزارش فعال مشخص نیست');
  if(snapshot!==today)reasons.push('تاریخ مبنای گزارش با امروز یکسان نیست');
  if(!previousResultsChecked)reasons.push('نتیجه XMLهای قبلی هنوز در گزارش کنترل نشده است');
- return {applied,ready_for_daily_xml:ready,missing,changed,today,snapshot,run_id:active?.run_id||null,previous_results_checked:previousResultsChecked,message:ready?'گزارش با فایل‌های مبنا همگام است؛ تأیید زنده آیمد جداگانه لازم است.':'خروجی روزانه آماده نیست: '+reasons.join('؛ ')+'. فقط خروجی بررسی مجاز است.'};
+ return {applied,ready_for_daily_xml:ready,missing,changed,reused_sources:reusable,today,snapshot,run_id:active?.run_id||null,previous_results_checked:previousResultsChecked,message:ready?'گزارش با فایل‌های مبنا همگام است؛ تأیید زنده آیمد جداگانه لازم است.':'خروجی روزانه آماده نیست: '+reasons.join('؛ ')+'. فقط خروجی بررسی مجاز است.'};
 }
 
 async function mihanDailyRoute(request,env){
