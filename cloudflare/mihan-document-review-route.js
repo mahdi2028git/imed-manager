@@ -48,11 +48,51 @@ async function mihanDocumentReviewRoute(request,env){
   if(request.headers.get('origin')!==u.origin||!request.headers.get('content-type')?.startsWith('application/json'))return reviewJson({error:'درخواست نامعتبر'},403);
   const raw=await request.text();if(raw.length>150000)return reviewJson({error:'درخواست بیش از حد بزرگ است'},413);
   const b=JSON.parse(raw);
+  if(b.op==='inbound-document'){
+   const no=reviewNumber(b.document_no);if(!no)return reviewJson({error:'شماره سند معتبر نیست'},400);
+   const tables=await db.prepare("SELECT name FROM sqlite_master WHERE name IN ('mihan_inbound_lines','mihan_inbound_default_20261210')").all();const t=tables.results.some(x=>x.name==='mihan_inbound_lines')?'mihan_inbound_lines':'mihan_inbound_default_20261210';
+   const rows=(await db.prepare("SELECT payload FROM "+t+" WHERE json_extract(payload,'$.document_no')=? LIMIT 101").bind(no).all()).results.map(x=>JSON.parse(x.payload));
+   if(rows.length>100)return reviewJson({error:'سند بیش از سقف ردیف بررسی است'},409);return reviewJson({rows});
+  }
   if(b.op==='search'){
    const q=reviewNorm(b.query),direction=b.direction;
    if(q.length<2||q.length>160||!['inbound','outbound'].includes(direction))return reviewJson({error:'عبارت جستجو معتبر نیست'},400);
    const rows=await reviewSource(env,{op:'search',query:q,direction});
    return reviewJson({rows});
+  }
+  if(b.op==='manual'){
+   // Manager attests to the ORIGINAL source export. This is not a server-verified IMED registration.
+   const doc=reviewDocument(b);
+   if(b.checked!==true||!Array.isArray(b.links)||b.links.length!==doc.lines.length)throw Error('همه ردیف‌های سند باید بررسی شوند.');
+   const seen=new Set(),evidence=[],claims=[];
+   for(const line of doc.lines){
+    const l=b.links.find(x=>reviewNorm(x.line_id)===line.id),r=l?.sepidar;
+    if(!r||!['STORE'].includes(r.source)||reviewNorm(r.type)!==(doc.direction==='inbound'?'رسید':'خروج')||!reviewDate(r.date)||!reviewNumber(r.document_no)||!reviewNorm(r.product_code)||!reviewNorm(r.source_file)||!reviewPositive(r.quantity)||!reviewPositive(r.unit_price_rial))throw Error('اصل ردیف انبار معتبر انتخاب نشده است.');
+    if(reviewNorm(r.item_name).length>200||reviewNorm(r.counterparty).length>200||reviewNorm(r.source_file).length>200)throw Error('طول اطلاعات نامعتبر است.');
+    // Missing IRC and different display names require explicit evidence, never automatic inference.
+    const diffs=reviewCompare(line,r);
+    if(line.qty!==r.quantity||line.price!==r.unit_price_rial)throw Error('تعداد و فی ریالی باید برابر باشند.');
+    const reason=reviewNorm(l.reason);
+    if(diffs.length&&reason.length<8)throw Error('برای مغایرت عنوان، تاریخ، طرف حساب یا IRC توضیح مستند لازم است.');
+    if(reason.length>500)throw Error('توضیح بیش از حد طولانی است.');
+    if(r.irc&&reviewNorm(r.irc)!==line.irc)throw Error('IRC متفاوت است؛ تأیید ممکن نیست.');
+    const stable=JSON.stringify([reviewNorm(r.source_file),reviewNorm(r.type),reviewNumber(r.document_no),reviewDate(r.date),reviewNorm(r.product_code),reviewNorm(r.counterparty),reviewNorm(r.warehouse),r.quantity,r.unit_price_rial]);
+    const key=doc.direction+':'+stable;
+    if(seen.has(key))throw Error('ردیف سپیدار تکراری یا غیرقابل تفکیک است.');
+    seen.add(key);
+    let invoice=null;
+    if(doc.direction==='outbound'){
+      const sale=l.sale;
+      if(!sale||sale.source!=='SALES'||reviewNorm(sale.operation)!=='فروش'||reviewNorm(sale.product_code)!==reviewNorm(r.product_code)||sale.quantity!==r.quantity||sale.unit_price_rial!==r.unit_price_rial||reviewNorm(sale.counterparty)!==reviewNorm(r.counterparty)||!reviewInvoice(sale.document_no,sale.date))throw Error('فاکتور فروش معادل با کالا، تعداد، فی و طرف حساب یکسان انتخاب شود.');
+      invoice=reviewInvoice(sale.document_no,sale.date);
+    }
+    const sourceId=reviewNorm(r._id);if(!sourceId||sourceId.length>180)throw Error('شناسه ردیف منبع نامعتبر است.');
+    evidence.push({imed:line,sepidar:r,sale:l.sale||null,invoice_key:invoice,review_type:'manual_attestation',differences:diffs,reason});
+    claims.push({key,invoice,sourceId});
+   }
+   const statements=[db.prepare("INSERT INTO mihan_document_reviews(document_key,direction,document_no,status,evidence,reviewer_id) VALUES(?,?,?,'confirmed',?,?)").bind(doc.key,doc.direction,doc.no,JSON.stringify(evidence),user.id),...claims.map(c=>db.prepare("INSERT INTO mihan_document_review_claims(claim_key,document_key,invoice_key,source_row_id) VALUES(?,?,?,?)").bind(c.key,doc.key,c.invoice,c.sourceId))];
+   try{await db.batch(statements)}catch{return reviewJson({error:'ثبت انجام نشد؛ سند/ردیف تکراری یا خطای ذخیره. اطلاعات قبلی محفوظ است.'},409)}
+   return reviewJson({ok:true,status:'confirmed',review_type:'manual_attestation',blocked_invoice_keys:[...new Set(claims.map(x=>x.invoice).filter(Boolean))]});
   }
   if(b.op!=='confirm')return reviewJson({error:'عملیات نامعتبر'},400);
   const doc=reviewDocument(b);
