@@ -39,7 +39,7 @@ function displayStatus(s){return {matched:'تطبیق‌شده',pending:'در ا
 function makeTable(headers,rows){const t=make('table'),head=make('thead'),hr=make('tr'),body=make('tbody');headers.forEach(x=>hr.append(make('th',x)));head.append(hr);t.append(head,body);for(const row of rows){const tr=make('tr');for(const v of row)tr.append(make('td',String(v??'—')));body.append(tr)}return t}
 function renderLinks(j){
  const rows=j.links||[],host=e('drHistory');
- const table=makeTable(['سند آیمد','صادرکننده آیمد','طرف حساب در حسابداری','شماره فاکتور اصلی','فاکتور انبار سپیدار','وضعیت','سند قبلی آیمد'],rows.map(d=>[d.imed_document_no,d.issuer_name||'نامشخص',d.supplier_name,d.original_invoice_no,JSON.parse(d.receipt_keys||'[]').map(labelKey).join('، ')||'—',displayStatus(d.status),d.previous_imed_no||'—']));
+ const table=makeTable(['شماره سند آیمد','تأمین‌کننده','شماره فاکتور معادل در سند آیمد','شماره فاکتور انبار سپیدار','وضعیت','سند قبلی آیمد'],rows.map(d=>[d.imed_document_no,d.issuer_name||d.supplier_name||'نامشخص',d.original_invoice_no,JSON.parse(d.receipt_keys||'[]').map(labelKey).join('، ')||'—',displayStatus(d.status),d.previous_imed_no||'—']));
  host.replaceChildren(rows.length?table:make('p','هنوز سابقه ثبت نشده است.'));
  const copy=e('drInboundLinks');if(copy)copy.replaceChildren(table.cloneNode(true));
 }
@@ -61,8 +61,9 @@ let issuerFromDocument=false;
 function syncIssuer(clearChoice=false){
  const name=norm(e('drIssuer').value),sel=e('drSupplier'),exact=supplierList.filter(s=>norm(s.supplier_name)===name);
  if(clearChoice){e('drIssuerMappingChecked').checked=false;e('drIssuerMappingReason').value='';sel.value='';e('drSupplierSearch').value=name;filterSuppliers()}
- if(name&&exact.length===1){const code=exact[0].supplier_code;if(!Array.from(sel.options).some(o=>o.value===code)){e('drSupplierSearch').value='';filterSuppliers()}sel.value=code;sel.disabled=true;e('drSupplierSearch').disabled=true;e('drIssuerMapping').hidden=true;e('drIssuerStatus').textContent='طرف حساب هم‌نام به‌صورت خودکار انتخاب شد.'}
- else {sel.disabled=false;e('drSupplierSearch').disabled=false;e('drIssuerMapping').hidden=!name;e('drIssuerStatus').textContent=name?'نام صادرکننده با طرف حساب حسابداری یکسان نیست؛ معادل آن را از اصل فاکتور بررسی کنید.':'ابتدا صادرکننده را از سند آیمد مشخص کنید.'}
+ if(name&&exact.length===1){const code=exact[0].supplier_code;if(!Array.from(sel.options).some(o=>o.value===code)){e('drSupplierSearch').value='';filterSuppliers()}sel.value=code;sel.disabled=true;e('drSupplierSearch').disabled=true;e('drIssuerMapping').hidden=true;e('drIssuerStatus').textContent='تأمین‌کننده در سپیدار شناسایی شد.'}
+ else {sel.disabled=false;e('drSupplierSearch').disabled=false;e('drIssuerMapping').hidden=!name;e('drIssuerStatus').textContent=name?'نام تأمین‌کننده در سپیدار متفاوت است؛ معادل آن را بررسی کنید.':'ابتدا صادرکننده را از سند آیمد مشخص کنید.'}
+ e('drSupplierAlias').hidden=!name||exact.length===1;
  e('drIssuer').readOnly=issuerFromDocument;
 }
 e('drIssuer').oninput=()=>{syncIssuer(true);invalidateSupplier()};
@@ -82,7 +83,7 @@ let receiptOffset=0,receiptMore=false,receiptBusy=false;
 async function receiptList(resetPage=false){
  if(receiptBusy)return;if(resetPage)receiptOffset=0;receiptBusy=true;
  const status=e('receiptListStatus');status.textContent='در حال دریافت فاکتورها…';
- try{const j=await call({op:'list-receipts',query:e('receiptListQuery').value,offset:receiptOffset});receiptMore=j.more;const rows=j.rows.map(r=>[labelKey(r.receipt_key),r.document_date,r.counterparty,nice(r.lines),nice(r.qty),r.previous_imed_no?'تطبیق‌شده':'بررسی نشده',r.previous_imed_no||'—']);e('receiptListTable').replaceChildren(makeTable(['شماره فاکتور انبار','تاریخ','تأمین‌کننده','ردیف کالا','تعداد کل','وضعیت فاکتور','سند آیمد'],rows));status.textContent='صفحه '+(receiptOffset/50+1)+' | '+rows.length+' فاکتور';e('receiptPrev').disabled=receiptOffset===0;e('receiptNext').disabled=!receiptMore;}catch(x){status.textContent=x.message}finally{receiptBusy=false}
+ try{const j=await call({op:'list-receipts',query:e('receiptListQuery').value,offset:receiptOffset});receiptMore=j.more;const rows=j.rows.map(r=>[labelKey(r.receipt_key),r.document_date,r.counterparty,nice(r.lines),nice(r.qty),r.previous_imed_no?'تطبیق‌شده':'بررسی نشده',r.previous_imed_no||'—']);e('receiptListTable').replaceChildren(makeTable(['شماره فاکتور انبار سپیدار','تاریخ','تأمین‌کننده','ردیف کالا','تعداد کل','وضعیت فاکتور','شماره سند معادل آیمد'],rows));status.textContent='صفحه '+(receiptOffset/50+1)+' | '+rows.length+' فاکتور';e('receiptPrev').disabled=receiptOffset===0;e('receiptNext').disabled=!receiptMore;}catch(x){status.textContent=x.message}finally{receiptBusy=false}
 }
 e('receiptListSearch').onclick=()=>receiptList(true);e('receiptListQuery').onkeydown=ev=>{if(ev.key==='Enter'){ev.preventDefault();receiptList(true)}};e('receiptPrev').onclick=()=>{if(receiptOffset>=50){receiptOffset-=50;receiptList()}};e('receiptNext').onclick=()=>{if(receiptMore){receiptOffset+=50;receiptList()}};
 window.addEventListener('imed-tab-changed',ev=>{if(ev.detail==='inbound')receiptList(true);if(ev.detail==='import'||ev.detail==='inboundTab')history()});
