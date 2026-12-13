@@ -51,7 +51,7 @@ async function supplierIdentity(db,b){
  if(!exact&&(b.issuer_mapping_checked!==true||reason.length<8||reason.length>500))throw Error('تفاوت نام صادرکننده و طرف حساب سپیدار را با توضیح مستند تأیید کنید.');
  return {...supplier,issuer_name:issuer,issuer_mapping_reason:exact?'':reason,original_invoice_no:no,imed_document_no:imed};
 }
-async function supplierPrior(db,s){return db.prepare("SELECT imed_document_no,receipt_keys FROM mihan_supplier_invoice_links WHERE supplier_code=? AND original_invoice_no=? AND status='matched'").bind(s.supplier_code,s.original_invoice_no).first();}
+async function supplierPrior(db,s){return db.prepare("SELECT imed_document_no,receipt_keys FROM mihan_supplier_invoice_links WHERE (supplier_code=? OR issuer_name=?) AND original_invoice_no=? AND status='matched'").bind(s.supplier_code,s.issuer_name,s.original_invoice_no).first();}
 
 async function mihanDocumentReviewRoute(request,env){
  const u=new URL(request.url);if(u.pathname!=='/api/mihan-document-review')return null;
