@@ -41,9 +41,9 @@ async function mihanDocumentReviewRoute(request,env){
   const raw=await request.text();if(raw.length>100000)return reviewJson({error:'حجم درخواست زیاد است'},413);
   const b=JSON.parse(raw);
   if(b.op==='search'){
-   const q=reviewNorm(b.query);if(q.length<2||q.length>160)return reviewJson({error:'عبارت جست‌وجو معتبر نیست'},400);
+   const q=reviewNorm(b.query);if((q.length<2&&!/^\d$/.test(q))||q.length>160)return reviewJson({error:'عبارت جست‌وجو معتبر نیست'},400);
    const term='%'+q.replace(/[%_\\]/g,'\\$&')+'%';
-   const result=await db.prepare("SELECT r.receipt_key,min(r.document_no) AS document_no,min(r.document_date) AS document_date,min(r.counterparty) AS counterparty,d.document_no AS previous_imed_no FROM mihan_receipt_review_source r LEFT JOIN mihan_document_review_claims c ON c.claim_key='inbound:receipt:'||r.receipt_key LEFT JOIN mihan_document_reviews d ON d.document_key=c.document_key WHERE r.document_no=? OR r.receipt_key=? OR r.product_code=? OR r.item_name LIKE ? ESCAPE '\\' OR r.counterparty LIKE ? ESCAPE '\\' GROUP BY r.receipt_key,d.document_no ORDER BY document_date DESC LIMIT 101").bind(q,q.replace(/_/g,':'),q,term,term).all();
+   const result=await db.prepare("SELECT r.receipt_key,min(r.document_no) AS document_no,min(r.document_date) AS document_date,min(r.counterparty) AS counterparty,d.document_no AS previous_imed_no FROM mihan_receipt_review_source r LEFT JOIN mihan_document_review_claims c ON c.claim_key='inbound:receipt:'||r.receipt_key LEFT JOIN mihan_document_reviews d ON d.document_key=c.document_key WHERE r.document_no=? OR r.receipt_key=? OR r.product_code=? OR r.item_name LIKE ? ESCAPE '\\' OR r.counterparty LIKE ? ESCAPE '\\' GROUP BY r.receipt_key,d.document_no ORDER BY document_date DESC LIMIT 101").bind(q,q.replace(/_(\d+)$/,':$1'),q,term,term).all();
    return reviewJson({rows:result.results.slice(0,100),truncated:result.results.length>100});
   }
   if(b.op==='inbound-document'){
