@@ -44,7 +44,7 @@ function mihanInboundParse(bytes){
  if(!found||!headers.size||lines.length>20000||headers.size>20000)throw Error('گزارش معتبر اسناد دریافتی پیدا نشد یا بیش از سقف است.');
  return {headers:[...headers.values()],lines,detail:!!detailMode};
 }
-function mihanInboundLineKey(r){const norm=v=>String(v??'').replace(/[يى]/g,'ی').replace(/ك/g,'ک').replace(/[\s\u200c]+/g,' ').trim();return JSON.stringify([norm(r.document_no),norm(r.irc),r.qty==null?null:Number(r.qty),r.unit_price_rial==null?null:Number(r.unit_price_rial),norm(r.model)]);}
+function mihanInboundLineKey(r){const norm=v=>String(v??'').replace(/[۰-۹]/g,c=>String('۰۱۲۳۴۵۶۷۸۹'.indexOf(c))).replace(/[٠-٩]/g,c=>String('٠١٢٣٤٥٦٧٨٩'.indexOf(c))).replace(/[يى]/g,'ی').replace(/ك/g,'ک').replace(/[\s\u200c]+/g,' ').trim();return JSON.stringify([norm(r.document_no),norm(r.irc),r.qty==null?null:Number(r.qty),r.unit_price_rial==null?null:Number(r.unit_price_rial),norm(r.model)]);}
 function mihanInboundPrepareLines(parsed,old,version,filename){
  const buckets=new Map();for(const r of old){const k=mihanInboundLineKey(r);if(!buckets.has(k))buckets.set(k,[]);buckets.get(k).push(r);}
  return parsed.lines.map((r,i)=>{const prior=buckets.get(mihanInboundLineKey(r))?.shift();const id=prior?._id||('imed_'+version.slice(0,20)+'_'+(i+1));const preserved=prior?.distribution_date&&prior.distribution_date_status!=='issue_date_fallback_1405'&&!r.distribution_date?{distribution_date:prior.distribution_date,distribution_date_source:prior.distribution_date_source,distribution_date_status:prior.distribution_date_status}:{};return {...r,...preserved,_id:id,source_file:filename};});
