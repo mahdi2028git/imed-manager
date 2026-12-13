@@ -1,0 +1,28 @@
+
+const assert=require('node:assert/strict'),vm=require('node:vm'),{DatabaseSync}=require('node:sqlite');
+async function run(server,client,schema,sourceSchema){
+ const sql=new DatabaseSync(':memory:');sql.exec(schema+sourceSchema+"CREATE TABLE mihan_inbound_default_20261210(payload TEXT);");
+ const db={prepare(q){const st=sql.prepare(q);const bound=(...p)=>({first:async()=>st.get(...p)||null,all:async()=>({results:st.all(...p)}),run:async()=>st.run(...p)});return {...bound(),bind:bound}},async batch(a){sql.exec('BEGIN');try{for(const s of a)await s.run();sql.exec('COMMIT')}catch(e){sql.exec('ROLLBACK');throw e}}};
+ const ctx={Response,Request,URL,JSON,console,actor:async req=>req.headers.get('x-test-role')==='admin'?{id:1,role:'admin'}:null};vm.createContext(ctx);vm.runInContext(server+'\nglobalThis.route=mihanDocumentReviewRoute;',ctx);
+ new vm.Script(client);
+ const r={_id:'a',receipt_key:'403_2:414',period:'403_2',document_no:'414',date:'1403/06/05',product_code:'ABC',item_name:'گان',counterparty:'شرکت نمونه',quantity:50,unit_price_rial:10000};
+ const s={...r,_id:'b',product_code:'DEF',item_name:'شان',quantity:20};
+ const insert=sql.prepare('INSERT INTO mihan_receipt_review_source VALUES(?,?,?,?,?,?,?,?)');
+ for(const x of [r,s])insert.run(x._id,x.receipt_key,x.document_no,x.date,x.product_code,x.item_name,x.counterparty,JSON.stringify(x));
+ const req=async(body,role='admin',origin='https://test.invalid')=>{const response=await ctx.route(new Request('https://test.invalid/api/mihan-document-review',{method:body?'POST':'GET',headers:{'x-test-role':role,origin,'content-type':'application/json'},...(body?{body:JSON.stringify(body)}:{})}),{DB:db});return {status:response.status,body:await response.json()}};
+ const data={op:'confirm',document_no:'10001',keys:['403_2:414'],checked:true,lines:[r,s].map(x=>({source_id:x._id,name:x.item_name,party:x.counterparty,irc:'1234567890123456',date:x.date,qty:x.quantity,price:x.unit_price_rial,identity_checked:true,reason:''}))};
+ assert.equal((await req(null,'none')).status,401);
+ assert.equal((await req(data,'admin','https://other.invalid')).status,403);
+ assert.equal((await req({op:'search',query:'403_2_414'})).body.rows.length,1);
+ assert.equal((await req({op:'receipt',keys:data.keys})).body.rows.length,2);
+ assert.equal((await req({...data,lines:[data.lines[0]]})).status,400);
+ assert.equal((await req({...data,lines:[{...data.lines[0],price:1},data.lines[1]]})).status,400);
+ assert.equal((await req(data)).status,200);
+ const dup=await req({...data,document_no:'10002'});assert.equal(dup.status,409);assert.match(dup.body.error,/10001/);
+ assert.equal((await req({op:'search',query:'414'})).body.rows[0].previous_imed_no,'10001');
+ assert.equal(sql.prepare('SELECT count(*) n FROM mihan_document_reviews').get().n,1);
+ assert.equal(sql.prepare('SELECT invoice_key FROM mihan_document_review_claims').get().invoice_key,null);
+ console.log('PASS: full receipt matching, unit price mismatch, incomplete receipt rejection, role and origin, duplicate across new IMED document number, receipt-level lock, no sales exclusion; client syntax OK');
+}
+const fs=require('node:fs'),path=require('node:path');
+run(...['mihan-document-review-route.js','mihan-document-review-client.js','mihan-document-reviews.sql','mihan-receipt-review-source.sql'].map(f=>fs.readFileSync(path.join(__dirname,f),'utf8'))).catch(e=>{console.error(e);process.exitCode=1});
