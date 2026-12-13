@@ -6,14 +6,15 @@ function simpleSignature(rows){
 }
 const simplePairs=(rows,qty,price)=>rows.map(r=>[Number(r[qty]),Number(r[price])]).filter(x=>x.every(reviewPositive)).map(x=>JSON.stringify(x)).sort();
 function simpleCompare(a,b){const x=simplePairs(a,'qty','unit_price_rial'),y=simplePairs(b,'quantity','unit_price_rial');return x.length===a.length&&y.length===b.length&&x.length===y.length&&JSON.stringify(x)===JSON.stringify(y);}
+function simpleActualDate(rows){const dates=[...new Set(rows.map(r=>r.distribution_date_status==='issue_date_fallback_1405'?'':reviewDate(r.distribution_date)))];return dates.length===1?dates[0]:'';}
 async function simpleDocs(db){
  const t=await inboundIssuerTable(db);
  const result=(await db.prepare("SELECT payload FROM "+t+" LIMIT 20001").all()).results;if(result.length>20000)throw Error('تعداد اسناد بیش از سقف بررسی است.');
  const groups=new Map();for(const x of result){const r=JSON.parse(x.payload),no=reviewNumber(r.document_no);if(!no)continue;if(!groups.has(no))groups.set(no,[]);groups.get(no).push(r);}
  const prior=(await db.prepare("SELECT document_no,evidence FROM mihan_document_reviews WHERE direction='inbound' AND status='confirmed'").all()).results;
  const byNo=new Map(prior.map(x=>[x.document_no,x])),bySig=new Map();
- for(const x of prior){const e=JSON.parse(x.evidence);let sig=e.signature||simpleSignature(groups.get(x.document_no)||[]);if(sig){if(!bySig.has(sig))bySig.set(sig,[]);bySig.get(sig).push(x.document_no);}}
- const docs=[...groups].map(([no,rows])=>{const signature=simpleSignature(rows),previous=(bySig.get(signature)||[]).filter(n=>n!==no);return {document_no:no,issuer:reviewNorm(rows[0]?.issuer),date:rows[0]?.distribution_date||rows[0]?.issue_date||'',line_count:rows.length,official_status:rows[0]?.status||'',status:byNo.has(no)?'matched':previous.length?'warning':'pending',previous,signature,rows};}).sort((a,b)=>b.date.localeCompare(a.date)||b.document_no.localeCompare(a.document_no));
+ for(const x of prior){const e=JSON.parse(x.evidence);let sig=e.signature||simpleSignature(groups.get(x.document_no)||[]);if(sig){if(!bySig.has(sig))bySig.set(sig,[]);bySig.get(sig).push({no:x.document_no,date:simpleActualDate(Array.isArray(e.imed)?e.imed:groups.get(x.document_no)||[])});}}
+ const docs=[...groups].map(([no,rows])=>{const signature=simpleSignature(rows),actual=simpleActualDate(rows),matches=(bySig.get(signature)||[]).filter(p=>p.no!==no),previous=matches.filter(p=>!actual||!p.date||actual===p.date).map(p=>p.no),different_date=matches.filter(p=>actual&&p.date&&actual!==p.date).map(p=>p.no);return {document_no:no,issuer:reviewNorm(rows[0]?.issuer),date:rows[0]?.distribution_date||rows[0]?.issue_date||'',line_count:rows.length,official_status:rows[0]?.status||'',status:byNo.has(no)?'matched':previous.length?'warning':different_date.length?'different_date':'pending',previous,different_date,signature,rows};}).sort((a,b)=>b.date.localeCompare(a.date)||b.document_no.localeCompare(a.document_no));
  return docs;
 }
 async function simpleReceipt(db,key){
