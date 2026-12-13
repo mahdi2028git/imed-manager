@@ -27,12 +27,29 @@ function validateReceiptReview(b,rows){
 }
 // Header invoice number is independent of the internal Sepidar receipt number.
 const supplierInvoiceNo=v=>{const s=reviewNorm(v).toUpperCase().replace(/\s+/g,'');return /^[\p{L}\d][\p{L}\d\/_.-]{0,79}$/u.test(s)&&!/^[0]+$/.test(s)?s.replace(/^0+(?=\d)/,''):''};
+async function inboundIssuerTable(db){
+ return (await db.prepare("SELECT name FROM sqlite_master WHERE name IN ('mihan_inbound_lines','mihan_inbound_default_20261210')").all()).results.some(x=>x.name==='mihan_inbound_lines')?'mihan_inbound_lines':'mihan_inbound_default_20261210';
+}
+async function documentIssuers(db,no){
+ const t=await inboundIssuerTable(db);
+ const r=await db.prepare("SELECT DISTINCT json_extract(payload,'$.issuer') AS issuer FROM "+t+" WHERE CAST(json_extract(payload,'$.document_no') AS TEXT)=?").bind(no).all();
+ return [...new Set(r.results.map(x=>reviewNorm(x.issuer)))];
+}
 async function supplierIdentity(db,b){
  const no=supplierInvoiceNo(b.original_invoice_no),code=reviewNorm(b.supplier_code),imed=reviewNumber(b.document_no);
  if(!no||!code||!imed)throw Error('شماره سند آیمد، تأمین‌کننده و شماره فاکتور روی سربرگ الزامی است.');
  const supplier=await db.prepare("SELECT supplier_code,supplier_name,name_key FROM mihan_receipt_suppliers WHERE supplier_code=?").bind(code).first();
  if(!supplier)throw Error('تأمین‌کننده معتبر سپیدار انتخاب نشده است.');
- return {...supplier,original_invoice_no:no,imed_document_no:imed};
+ const known=await documentIssuers(db,imed),entered=reviewNorm(b.issuer_name);
+ if(known.length>1||known.length===1&&!known[0])throw Error('صادرکننده سند در گزارش نامشخص یا متعارض است.');
+ const issuer=known[0]||entered;
+ if(!issuer||issuer.length>200)throw Error('نام صادرکننده سند آیمد لازم است.');
+ if(known.length&&entered!==issuer)throw Error('صادرکننده باید از اصل سند آیمد انتخاب شود.');
+ const exact=await db.prepare("SELECT supplier_code FROM mihan_receipt_suppliers WHERE name_key=?").bind(issuer).first();
+ if(exact&&exact.supplier_code!==supplier.supplier_code)throw Error('طرف حساب انتخاب‌شده با صادرکننده سند آیمد یکسان نیست.');
+ const reason=reviewNorm(b.issuer_mapping_reason);
+ if(!exact&&(b.issuer_mapping_checked!==true||reason.length<8||reason.length>500))throw Error('تفاوت نام صادرکننده و طرف حساب سپیدار را با توضیح مستند تأیید کنید.');
+ return {...supplier,issuer_name:issuer,issuer_mapping_reason:exact?'':reason,original_invoice_no:no,imed_document_no:imed};
 }
 async function supplierPrior(db,s){return db.prepare("SELECT imed_document_no,receipt_keys FROM mihan_supplier_invoice_links WHERE supplier_code=? AND original_invoice_no=? AND status='matched'").bind(s.supplier_code,s.original_invoice_no).first();}
 
@@ -45,9 +62,9 @@ async function mihanDocumentReviewRoute(request,env){
    const docs=(await db.prepare("SELECT d.document_no,d.created_at,c.claim_key FROM mihan_document_reviews d JOIN mihan_document_review_claims c ON c.document_key=d.document_key WHERE d.direction='inbound' AND c.claim_key LIKE 'inbound:receipt:%' ORDER BY d.created_at DESC LIMIT 300").all()).results;
    const source=await db.prepare("SELECT count(*) AS rows,count(DISTINCT receipt_key) AS receipts,max(document_date) AS newest FROM mihan_receipt_review_source").first();
    const suppliers=(await db.prepare("SELECT supplier_code,supplier_name FROM mihan_receipt_suppliers ORDER BY supplier_name").all()).results;
-   const links=(await db.prepare("SELECT imed_document_no,supplier_code,supplier_name,original_invoice_no,receipt_keys,status,previous_imed_no,updated_at FROM mihan_supplier_invoice_links ORDER BY updated_at DESC LIMIT 1000").all()).results;
+   const links=(await db.prepare("SELECT imed_document_no,supplier_code,supplier_name,issuer_name,original_invoice_no,receipt_keys,status,previous_imed_no,updated_at FROM mihan_supplier_invoice_links ORDER BY updated_at DESC LIMIT 1000").all()).results;
    const files=(await db.prepare("SELECT kind,updated_at FROM source_file_current WHERE owner_id=? AND kind LIKE 'daily_%'").bind(user.id).all()).results;
-   return reviewJson({documents:docs,source,suppliers,links,files});
+   const t=await inboundIssuerTable(db);const issuers=(await db.prepare("SELECT DISTINCT json_extract(payload,'$.issuer') AS issuer FROM "+t+" ORDER BY issuer").all()).results.map(x=>reviewNorm(x.issuer)).filter(Boolean);return reviewJson({documents:docs,source,suppliers,links,files,issuers});
   }
   if(request.method!=='POST')return reviewJson({error:'روش نامعتبر'},405);
   if(request.headers.get('origin')!==u.origin||!request.headers.get('content-type')?.startsWith('application/json'))return reviewJson({error:'درخواست نامعتبر'},403);
@@ -55,13 +72,14 @@ async function mihanDocumentReviewRoute(request,env){
   const raw=await request.text();if(raw.length>100000)return reviewJson({error:'حجم درخواست زیاد است'},413);
   const b=JSON.parse(raw);
   if(b.op==='supplier-check'||b.op==='save-check'){
+   if(b.header_checked!==true)throw Error('شماره فاکتور اصلی روی سربرگ را تأیید کنید.');
    const s=await supplierIdentity(db,b),prior=await supplierPrior(db,s);
    const existing=await db.prepare("SELECT status,original_invoice_no,supplier_code,previous_imed_no FROM mihan_supplier_invoice_links WHERE imed_document_no=?").bind(s.imed_document_no).first();
    if(existing?.status==='matched')return reviewJson({status:'matched',previous_imed_no:s.imed_document_no});
    const duplicate=!!prior&&prior.imed_document_no!==s.imed_document_no;
    const status=duplicate?'duplicate':'pending';
    if(b.op==='save-check'){
-    await db.prepare("INSERT INTO mihan_supplier_invoice_links(imed_document_no,supplier_code,supplier_name,original_invoice_no,status,previous_imed_no,reviewer_id) VALUES(?,?,?,?,?,?,?) ON CONFLICT(imed_document_no) DO UPDATE SET supplier_code=excluded.supplier_code,supplier_name=excluded.supplier_name,original_invoice_no=excluded.original_invoice_no,status=excluded.status,previous_imed_no=excluded.previous_imed_no,reviewer_id=excluded.reviewer_id,updated_at=CURRENT_TIMESTAMP WHERE mihan_supplier_invoice_links.status<>'matched'").bind(s.imed_document_no,s.supplier_code,s.supplier_name,s.original_invoice_no,status,duplicate?prior.imed_document_no:null,user.id).run();
+    await db.prepare("INSERT INTO mihan_supplier_invoice_links(imed_document_no,supplier_code,supplier_name,issuer_name,issuer_mapping_reason,original_invoice_no,status,previous_imed_no,reviewer_id) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(imed_document_no) DO UPDATE SET supplier_code=excluded.supplier_code,supplier_name=excluded.supplier_name,issuer_name=excluded.issuer_name,issuer_mapping_reason=excluded.issuer_mapping_reason,original_invoice_no=excluded.original_invoice_no,status=excluded.status,previous_imed_no=excluded.previous_imed_no,reviewer_id=excluded.reviewer_id,updated_at=CURRENT_TIMESTAMP WHERE mihan_supplier_invoice_links.status<>'matched'").bind(s.imed_document_no,s.supplier_code,s.supplier_name,s.issuer_name,s.issuer_mapping_reason,s.original_invoice_no,status,duplicate?prior.imed_document_no:null,user.id).run();
    }
    return reviewJson({status,previous_imed_no:duplicate?prior.imed_document_no:null,receipt_keys:prior?JSON.parse(prior.receipt_keys):[]});
   }
@@ -95,10 +113,11 @@ async function mihanDocumentReviewRoute(request,env){
   const prior=await supplierPrior(db,s);if(prior)return reviewJson({error:'فاکتور اصلی همین تأمین‌کننده قبلاً با سند آیمد '+prior.imed_document_no+' ثبت شده؛ دوباره تأیید نکنید.'},409);
   for(const r of rows){const match=await db.prepare("SELECT supplier_code FROM mihan_receipt_suppliers WHERE name_key=?").bind(reviewNorm(r.counterparty)).first();if(!match||match.supplier_code!==s.supplier_code)throw Error('طرف حساب رسید انبار با تأمین‌کننده انتخاب‌شده یکی نیست.');}
   const doc=validateReceiptReview(b,rows),docKey='inbound:'+doc.no;
+  if(doc.evidence.some(x=>reviewNorm(x.imed.party)!==s.issuer_name))throw Error('صادرکننده همه ردیف‌ها باید با صادرکننده سند آیمد برابر باشد.');
   if(await db.prepare("SELECT document_no FROM mihan_document_reviews WHERE document_key=?").bind(docKey).first())return reviewJson({error:'این شماره سند آیمد قبلاً بررسی شده است.'},409);
   // A receipt is reserved as a whole; no effect on sales or virtual inventory.
   const statements=[db.prepare("INSERT INTO mihan_document_reviews(document_key,direction,document_no,status,evidence,reviewer_id) VALUES(?,'inbound',?,'confirmed',?,?)").bind(docKey,doc.no,JSON.stringify(doc.evidence),user.id),...doc.keys.map(k=>db.prepare("INSERT INTO mihan_document_review_claims(claim_key,document_key,invoice_key,source_row_id) VALUES(?,?,NULL,?)").bind(receiptClaim(k),docKey,k))];
-  statements.push(db.prepare("INSERT INTO mihan_supplier_invoice_links(imed_document_no,supplier_code,supplier_name,original_invoice_no,receipt_keys,status,previous_imed_no,reviewer_id) VALUES(?,?,?,?,?,'matched',NULL,?) ON CONFLICT(imed_document_no) DO UPDATE SET supplier_code=excluded.supplier_code,supplier_name=excluded.supplier_name,original_invoice_no=excluded.original_invoice_no,receipt_keys=excluded.receipt_keys,status='matched',previous_imed_no=NULL,reviewer_id=excluded.reviewer_id,updated_at=CURRENT_TIMESTAMP ").bind(s.imed_document_no,s.supplier_code,s.supplier_name,s.original_invoice_no,JSON.stringify(doc.keys),user.id));
+  statements.push(db.prepare("INSERT INTO mihan_supplier_invoice_links(imed_document_no,supplier_code,supplier_name,issuer_name,issuer_mapping_reason,original_invoice_no,receipt_keys,status,previous_imed_no,reviewer_id) VALUES(?,?,?,?,?,?,?,'matched',NULL,?) ON CONFLICT(imed_document_no) DO UPDATE SET supplier_code=excluded.supplier_code,supplier_name=excluded.supplier_name,issuer_name=excluded.issuer_name,issuer_mapping_reason=excluded.issuer_mapping_reason,original_invoice_no=excluded.original_invoice_no,receipt_keys=excluded.receipt_keys,status='matched',previous_imed_no=NULL,reviewer_id=excluded.reviewer_id,updated_at=CURRENT_TIMESTAMP ").bind(s.imed_document_no,s.supplier_code,s.supplier_name,s.issuer_name,s.issuer_mapping_reason,s.original_invoice_no,JSON.stringify(doc.keys),user.id));
   const recorded=await db.prepare("SELECT status FROM mihan_supplier_invoice_links WHERE imed_document_no=?").bind(s.imed_document_no).first();if(recorded?.status==='duplicate'||recorded?.status==='matched')return reviewJson({error:'وضعیت این سند قبلاً ثبت شده؛ تأیید مجدد مجاز نیست.'},409);
   try{await db.batch(statements)}catch{return reviewJson({error:'ثبت انجام نشد؛ احتمال تأیید هم‌زمان یا تکراری. دوباره وضعیت رسید را بررسی کنید.'},409)}
   return reviewJson({ok:true,status:'internal_matched',document_no:doc.no,receipts:doc.keys});
