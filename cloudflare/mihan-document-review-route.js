@@ -71,6 +71,7 @@ async function mihanDocumentReviewRoute(request,env){
   if(Number(request.headers.get('content-length')||0)>100000)return reviewJson({error:'حجم درخواست زیاد است'},413);
   const raw=await request.text();if(raw.length>100000)return reviewJson({error:'حجم درخواست زیاد است'},413);
   const b=JSON.parse(raw);
+  if(['simple-list','simple-candidates','simple-confirm'].includes(b.op))return await simpleReview(db,user,b);
   if(b.op==='supplier-check'||b.op==='save-check'){
    if(b.header_checked!==true)throw Error('شماره فاکتور اصلی روی سربرگ را تأیید کنید.');
    const s=await supplierIdentity(db,b),prior=await supplierPrior(db,s);
