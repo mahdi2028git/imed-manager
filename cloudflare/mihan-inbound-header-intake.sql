@@ -1,0 +1,1 @@
+CREATE TABLE IF NOT EXISTS mihan_inbound_headers(document_no TEXT PRIMARY KEY,issue_date TEXT NOT NULL,issuer TEXT NOT NULL,status TEXT NOT NULL,provider_type TEXT NOT NULL DEFAULT '',source_version TEXT NOT NULL,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
