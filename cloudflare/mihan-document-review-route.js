@@ -67,7 +67,7 @@ async function mihanDocumentReviewRoute(request,env){
   }
   if(b.op==='list-receipts'){
    const q=reviewNorm(b.query||'');if(q.length>160)return reviewJson({error:'عبارت نامعتبر'},400);
-   const term='%'+q.replace(/[%_\\]/g,'\\  if(b.op==='search'){')+'%',offset=Math.max(0,Math.min(100000,Number.isSafeInteger(b.offset)?b.offset:0));
+   const term='%'+q.replace(/[%_\\]/g,c=>'\\'+c)+'%',offset=Math.max(0,Math.min(100000,Number.isSafeInteger(b.offset)?b.offset:0));
    const result=await db.prepare("SELECT r.receipt_key,min(r.document_no) AS document_no,min(r.document_date) AS document_date,min(r.counterparty) AS counterparty,count(*) AS lines,sum(json_extract(r.payload,'$.quantity')) AS qty,d.document_no AS previous_imed_no FROM mihan_receipt_review_source r LEFT JOIN mihan_document_review_claims c ON c.claim_key='inbound:receipt:'||r.receipt_key LEFT JOIN mihan_document_reviews d ON d.document_key=c.document_key WHERE (?='' OR r.document_no=? OR r.receipt_key=? OR r.counterparty LIKE ? ESCAPE '\\' OR r.item_name LIKE ? ESCAPE '\\') GROUP BY r.receipt_key,d.document_no ORDER BY document_date DESC,r.receipt_key LIMIT 51 OFFSET ?").bind(q,q,q.replace(/_(\d+)$/,':$1'),term,term,offset).all();
    return reviewJson({rows:result.results.slice(0,50),more:result.results.length>50});
   }
