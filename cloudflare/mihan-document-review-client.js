@@ -4,12 +4,15 @@ const norm=v=>String(v??'').trim().replace(/[۰-۹]/g,c=>String('۰۱۲۳۴۵۶�
 const number=v=>{const s=norm(v).replace(/[,٬]/g,'');return /^\d+$/.test(s)?Number(s):NaN};
 const nice=v=>Number.isFinite(Number(v))&&v!==''&&v!==null?Number(v).toLocaleString('fa-IR'):String(v??'—');
 const labelKey=k=>String(k).replace(':','_');
-let lines=[],keys=[],receipts=[],duplicates=[],busy=false;
+let lines=[],keys=[],receipts=[],duplicates=[],busy=false,supplierStatus='',lastCheck='',readModel=null;
 const msg=s=>e('drStatus').textContent=s;
 const call=async b=>{const r=await fetch('/api/mihan-document-review',{credentials:'same-origin',cache:'no-store',...(b?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)}:{})});const j=await r.json();if(!r.ok)throw Error(j.error||'ارتباط ناموفق');return j};
 const fields=[['irc','IRC'],['name','نام کالا'],['party','شرکت / صادرکننده'],['date','تاریخ توزیع'],['qty','تعداد'],['price','فی ریالی']];
 const rowText=r=>labelKey(r.receipt_key)+' | '+r.item_name+' | کد کالا '+r.product_code+' | '+nice(r.quantity)+' عدد | '+nice(r.unit_price_rial)+' ریال | '+r.date+' | '+r.counterparty;
-function update(){e('drConfirm').disabled=busy||!keys.length||!receipts.length||!!duplicates.length||!lines.length||!e('drChecked').checked||lines.some(l=>!l.source_id||!l.identity_checked)||new Set(lines.map(l=>l.source_id)).size!==lines.length||lines.length!==receipts.length}
+const supplierInput=()=>({document_no:e('drNo').value,supplier_code:e('drSupplier').value,original_invoice_no:e('drOriginalInvoice').value,header_checked:e('drHeaderChecked').checked});
+const inputKey=()=>JSON.stringify(supplierInput());
+function invalidateSupplier(){supplierStatus='';lastCheck='';e('drSupplierStatus').textContent='شماره فاکتور اصلی را بررسی کنید.';reset()}
+function update(){e('drConfirm').disabled=busy||supplierStatus!=='pending'||lastCheck!==inputKey()||!e('drHeaderChecked').checked||!keys.length||!receipts.length||!!duplicates.length||!lines.length||!e('drChecked').checked||lines.some(l=>!l.source_id||!l.identity_checked)||new Set(lines.map(l=>l.source_id)).size!==lines.length||lines.length!==receipts.length}
 function reset(){e('drChecked').checked=false;update()}
 function button(t,fn){const b=make('button',t);b.type='button';b.onclick=fn;return b}
 function compare(l,r){const dif=[];if(norm(l.name)!==norm(r.item_name))dif.push('عنوان');if(norm(l.party)!==norm(r.counterparty))dif.push('شرکت');if(norm(l.date)!==norm(r.date))dif.push('تاریخ');if(number(l.qty)!==Number(r.quantity))dif.push('تعداد');if(number(l.price)!==Number(r.unit_price_rial))dif.push('فی ریالی');return dif}
@@ -31,9 +34,31 @@ async function selectKeys(next){
 async function search(){
  try{const j=await call({op:'search',query:e('drQuery').value}),host=e('drResults');host.replaceChildren(make('p',j.rows.length+' رسید پیدا شد'+(j.truncated?'؛ عبارت جست‌وجو را دقیق‌تر کنید.':'')));for(const r of j.rows){const box=make('div');box.className='record';box.append(make('p','رسید '+labelKey(r.receipt_key)+' | '+r.document_date+' | '+r.counterparty),make('strong',r.previous_imed_no?'قبلاً تأیید داخلی شده — آیمد '+r.previous_imed_no:'در فهرست تأییدها یافت نشد'));const b=button(r.previous_imed_no?'مشاهده رسید تکراری':'انتخاب رسید',()=>{if(keys.includes(r.receipt_key))return;if(keys.length>=10){msg('حداکثر ۱۰ رسید انتخاب شود.');return}selectKeys([...keys,r.receipt_key])});box.append(b);host.append(box)}}catch(x){msg(x.message)}
 }
-async function history(){try{const j=await call(),host=e('drHistory');e('drCoverage').textContent='مرجع ذخیره‌شده: '+nice(j.source.rows)+' ردیف، '+nice(j.source.receipts)+' رسید؛ آخرین تاریخ رسید '+j.source.newest+' (فایل‌های جدیدتر نیاز به به‌روزرسانی دارند).';host.replaceChildren();for(const d of j.documents)host.append(make('p','آیمد '+d.document_no+' | رسید '+labelKey(d.claim_key.replace('inbound:receipt:',''))+' | تأیید داخلی | '+d.created_at));if(!j.documents.length)host.append(make('p','هنوز تأیید داخلی ثبت نشده است.'))}catch(x){msg(x.message)}}
-e('drAdd').onclick=()=>add();e('drNo').oninput=reset;e('drChecked').onchange=update;e('drSearch').onclick=search;e('drQuery').onkeydown=ev=>{if(ev.key==='Enter'){ev.preventDefault();search()}};
+
+function displayStatus(s){return {matched:'تطبیق‌شده',pending:'در انتظار تطبیق',duplicate:'تکراری — تأیید نکنید'}[s]||'بررسی نشده'}
+function makeTable(headers,rows){const t=make('table'),head=make('thead'),hr=make('tr'),body=make('tbody');headers.forEach(x=>hr.append(make('th',x)));head.append(hr);t.append(head,body);for(const row of rows){const tr=make('tr');for(const v of row)tr.append(make('td',String(v??'—')));body.append(tr)}return t}
+function renderLinks(j){
+ const rows=j.links||[],host=e('drHistory');
+ const table=makeTable(['سند آیمد','تأمین‌کننده','شماره فاکتور اصلی','فاکتور انبار سپیدار','وضعیت','سند قبلی آیمد'],rows.map(d=>[d.imed_document_no,d.supplier_name,d.original_invoice_no,JSON.parse(d.receipt_keys||'[]').map(labelKey).join('، ')||'—',displayStatus(d.status),d.previous_imed_no||'—']));
+ host.replaceChildren(rows.length?table:make('p','هنوز سابقه ثبت نشده است.'));
+ const copy=e('drInboundLinks');if(copy)copy.replaceChildren(table.cloneNode(true));
+}
+function dailyNotice(j){
+ const byKind=new Map((j.files||[]).map(x=>[x.kind,x.updated_at]));
+ const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tehran',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+ const isToday=v=>v&&new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tehran',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(v))===today;
+ const groups=[['انبار مجازی',['daily_stock_1','daily_stock_2','daily_stock_3']],['اسناد دریافتی آیمد',['daily_inbound']],['فاکتورها و رسیدهای سپیدار',['daily_sepidar']],['نتایج ثبت XML',['daily_xml_results']]];
+ const stale=groups.filter(g=>g[1].some(k=>!isToday(byKind.get(k)))).map(g=>g[0]);
+ e('drDailyNotice').textContent=stale.length?'یادآوری بررسی روزانه: '+stale.join('، ')+' — اگر داده تغییر کرده، فایل تازه را در همین صفحه وارد کنید.':'فایل‌های موردنیاز امروز ذخیره شده‌اند؛ اعمال تغییرات جداگانه بررسی می‌شود.';
+}
+async function history(){try{const j=await call();readModel=j;e('drCoverage').textContent='مرجع ذخیره‌شده: '+nice(j.source.rows)+' ردیف، '+nice(j.source.receipts)+' رسید؛ آخرین تاریخ رسید '+j.source.newest+' (فایل‌های جدیدتر نیاز به به‌روزرسانی دارند).';const sel=e('drSupplier'),old=sel.value;sel.replaceChildren();const blank=make('option','انتخاب تأمین‌کننده');blank.value='';sel.append(blank);for(const s of j.suppliers||[]){const o=make('option',s.supplier_name+' — '+s.supplier_code);o.value=s.supplier_code;sel.append(o)}sel.value=old;renderLinks(j);dailyNotice(j);window.dispatchEvent(new CustomEvent('imed-supplier-links',{detail:j.links||[]}));}catch(x){msg(x.message)}}
+async function checkSupplier(){
+ if(!e('drHeaderChecked').checked){msg('ابتدا شماره فاکتور روی سربرگ را بررسی و تأیید کنید.');return}
+ const check=inputKey();try{const j=await call({op:'save-check',...supplierInput()});if(check!==inputKey())return;supplierStatus=j.status;lastCheck=check;e('drSupplierStatus').textContent=displayStatus(j.status)+(j.previous_imed_no?' | سند آیمد قبلی: '+j.previous_imed_no:'');e('drSupplierStatus').style.color=j.status==='duplicate'?'#9b2626':'#175f98';reset();await history()}catch(x){invalidateSupplier();msg(x.message)}
+}
+e('drCheckSupplier').onclick=checkSupplier;e('drSupplier').onchange=invalidateSupplier;e('drOriginalInvoice').oninput=invalidateSupplier;e('drHeaderChecked').onchange=invalidateSupplier;
+e('drAdd').onclick=()=>add();e('drNo').oninput=invalidateSupplier;e('drChecked').onchange=update;e('drSearch').onclick=search;e('drQuery').onkeydown=ev=>{if(ev.key==='Enter'){ev.preventDefault();search()}};
 e('drLookup').onclick=async()=>{try{const j=await call({op:'inbound-document',document_no:e('drNo').value});if(j.existing){msg('این شماره سند قبلاً تأیید داخلی شده است.');reset();return}if(!j.rows.length){msg('سند در گزارش ذخیره‌شده نیست؛ ردیف‌های اصل سند جدید را وارد کنید.');return}lines=j.rows.map(r=>({irc:r.irc,name:r.product_name,party:r.issuer,date:r.distribution_date_status==='issue_date_fallback_1405'?'':r.distribution_date,qty:r.qty,price:r.unit_price_rial,source_id:'',identity_checked:false,reason:''}));reset();draw();msg('ردیف‌های گزارش ذخیره‌شده بازیابی شد. اصل سند را بررسی کنید.');if(lines[0]?.name){e('drQuery').value=lines[0].name;search()}}catch(x){msg(x.message)}};
-e('drConfirm').onclick=async()=>{if(e('drConfirm').disabled)return;if(!confirm('تطبیق داخلی ثبت و رسیدهای انتخابی برای تأیید مجدد قفل می‌شوند. ادامه می‌دهید؟'))return;busy=true;update();try{const j=await call({op:'confirm',document_no:e('drNo').value,keys,checked:true,lines:lines.map(l=>({...l,qty:number(l.qty),price:number(l.price)}))});if(!j.ok)throw Error('تأیید ناموفق');msg('سند '+j.document_no+' تأیید داخلی شد. این رسیدها دیگر قابل تأیید مجدد نیستند. تأیید در سایت رسمی آیمد را جداگانه انجام دهید.');duplicates=j.receipts.map(k=>({document_no:j.document_no,claim_key:k}));e('drDuplicates').textContent='این رسیدها اکنون ثبت شده‌اند و تأیید مجدد مجاز نیست.';reset();await history()}catch(x){msg(x.message);reset()}finally{busy=false;update()}};
-e('drReload').onclick=history;document.querySelector('[data-tab="documentReview"]')?.addEventListener('click',history);if(new URL(location.href).searchParams.get('tab')==='documentReview')history();add();
+e('drConfirm').onclick=async()=>{if(e('drConfirm').disabled)return;if(!confirm('تطبیق داخلی ثبت و رسیدهای انتخابی برای تأیید مجدد قفل می‌شوند. ادامه می‌دهید؟'))return;busy=true;update();try{const j=await call({op:'confirm',...supplierInput(),keys,checked:true,lines:lines.map(l=>({...l,qty:number(l.qty),price:number(l.price)}))});if(!j.ok)throw Error('تأیید ناموفق');msg('سند '+j.document_no+' تأیید داخلی شد. این رسیدها دیگر قابل تأیید مجدد نیستند. تأیید در سایت رسمی آیمد را جداگانه انجام دهید.');duplicates=j.receipts.map(k=>({document_no:j.document_no,claim_key:k}));e('drDuplicates').textContent='این رسیدها اکنون ثبت شده‌اند و تأیید مجدد مجاز نیست.';reset();await history()}catch(x){msg(x.message);reset()}finally{busy=false;update()}};
+e('drReload').onclick=history;document.querySelector('[data-tab="import"]')?.addEventListener('click',history);document.querySelector('[data-tab="inboundTab"]')?.addEventListener('click',history);history();add();
 })();
