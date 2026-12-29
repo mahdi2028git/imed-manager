@@ -2257,39 +2257,49 @@ if(!graphData.details[selectedNode])selectedNode=overview?'overview:root':'stock
 const item=cy.getElementById(selectedNode);if(item.length)item.select();
 }
 function refresh(data,filtered){storedReport=data;storedRoots=filtered||[];report=graphWorkingReport(liveReport||data);const search=(E('search')?.value||'').trim().toLowerCase(),mode=E('filter')?.value||'all';const {byStock,quantityByStock:use}=getSalesIndex(report);const eligible=(Array.isArray(report.stock)?report.stock:storedRoots).map(r=>({...r,allocated:use.get(String(r._id))||0,projected_remaining:Number(r.remaining)-(use.get(String(r._id))||0)}));allRoots=eligible.filter(r=>Number(r.remaining)>0);roots=allRoots.filter(r=>(mode==='all'||(mode==='allocated'?r.allocated>0:!r.allocated))&&(!search||[r.inventory_code,r.irc,r.item_name,r.issuer].join(' ').toLowerCase().includes(search)||(byStock.get(String(r._id))||[]).some(a=>[a.invoice_no,a.purchase_no,a.customer,a.receipt_id].join(' ').toLowerCase().includes(search))||((report.inbound_by_stock||{})[r._id]||[]).some(a=>String(a.document_no||'').toLowerCase().includes(search))));const sel=E('graphStock');if(!sel)return;const previous=selected;sel.replaceChildren();for(const r of allRoots){const opt=el('option',String(r.item_name||'نام کالا نامشخص')+' | مانده '+fa(r.remaining)+' | انبار '+fa(r.inventory_code));opt.value=String(r._id);sel.append(opt)}selected=allRoots.some(x=>String(x._id)===previous)?previous:String(allRoots[0]?._id||'');if(previous!==selected){closed.clear();selectedNode='stock'}sel.value=selected;render();scheduleGraphStockTotals(liveReport||storedReport);E('graphSource').textContent=liveReport?'گزارش فعال ثبت‌شده · تاریخ داده '+(liveReport.summary?.snapshot||''):'گزارش ذخیره‌شده · تاریخ داده '+(data.summary?.snapshot||'');if(!liveAttempted)liveAttempted=true}
+// Read the latest active report only when its tab is visible; no automatic
+// changes to sources, registration, XML or official allocation.
+function visibleReadLoop(read,enabled,interval){
+ let timer=null,failed=0,last=-Infinity,running=false,stopped=false;
+ const visible=()=>document.visibilityState!=='hidden'&&navigator.onLine!==false;
+ function clear(){if(timer!==null){clearTimeout(timer);timer=null;}}
+ function schedule(){clear();if(!stopped&&visible())timer=setTimeout(run,Math.min(900000,interval*2**Math.min(2,failed)));}
+ async function run(){if(stopped||running||!visible())return;clear();if(!enabled()||Date.now()-last<60000){schedule();return;}running=true;last=Date.now();try{failed=await read()===false?failed+1:0;}catch{failed++;}finally{running=false;schedule();}}
+ function wake(e){if(!visible()){clear();return;}if(e?.type==='online'&&!running)last=-Infinity;void run();}
+ document.addEventListener('visibilitychange',wake);window.addEventListener('focus',wake);window.addEventListener('online',wake);window.addEventListener('offline',wake);
+ window.addEventListener('pageshow',wake);window.addEventListener('pagehide',event=>{clear();if(event.persisted)return;stopped=true;document.removeEventListener('visibilitychange',wake);window.removeEventListener('focus',wake);window.removeEventListener('online',wake);window.removeEventListener('offline',wake);window.removeEventListener('pageshow',wake);});
+ return wake;
+}
+function graphVisible(){const panel=E('graphPanel'),list=E('roots');return !!((panel?.getClientRects().length||list?.getClientRects().length)&&!E('graphDetails')?.querySelector('form')&&!document.activeElement?.matches('input,textarea,select'));}
+let liveSignature='';
+function liveReportText(payload,improved){
+ const source=E('graphSource');if(!source)return;
+ const run=String(payload.run_id||payload.summary?.run_id||'گزارش فعال'),snapshot=String(payload.summary?.snapshot||'تاریخ نامشخص');
+ source.textContent='گزارش فعال '+run+' · تاریخ داده '+snapshot+' · آخرین دریافت '+new Date().toLocaleString('fa-IR')+' · بدون ورود خودکار فایل جدید';
+ const result=improved?.matchingSearch;if(result){const previous=result.baseline;source.textContent+=' | تلاش تطبیق '+fa(matchingAttempt)+' | '+fa(result.trials)+' روش بررسی شد | فاکتورهای منتخب '+fa(result.score.invoices)+' | کاهش '+fa(result.score.qty)+' عدد | بهبود این تلاش: '+fa(result.score.invoices-previous.invoices)+' فاکتور و '+fa(result.score.qty-previous.qty)+' عدد.';}
+}
 async function loadLive(){
-  if(livePending)return;
-  const b=E('graphLiveRefresh'),source=E('graphSource');
-  livePending=true;
-  b.disabled=true;
-  const previous=b.textContent;
-  b.textContent='در حال دریافت تازه‌ترین گزارش…';
-  source.textContent='در حال خواندن آخرین گزارش فعال انبار و فروش از سامانه…';
-  try {
-    const response=await fetch('/api/mihan-graph?ts='+Date.now(),{
-      credentials:'same-origin',cache:'no-store',headers:{accept:'application/json'}
-    });
-    const payload=await response.json().catch(()=>({}));
-    if(!response.ok)throw Error(payload.error||'دسترسی به گزارش به‌روزرسانی ممکن نیست');
-    if(payload.source!=='database'||!Array.isArray(payload.stock)||!Array.isArray(payload.allocation))
-      throw Error('گزارش دریافت‌شده کامل نیست');
-    const priorReport=liveReport||storedReport;const before=priorReport?matchingGraphFor(priorReport):null;
-    matchingAttempt++;const improved=matchingGraphFor(payload);liveReport=payload;
-    if(storedReport)refresh(storedReport,storedRoots);
-    graphStockSummaryRender(payload,improved);
-    const run=String(payload.run_id||payload.summary?.run_id||'گزارش فعال');
-    const snapshot=String(payload.summary?.snapshot||'تاریخ نامشخص');
-    const now=new Date().toLocaleString('fa-IR');
-    source.textContent='گزارش فعال '+run+' · تاریخ داده '+snapshot+' · آخرین دریافت '+now+' · بدون ورود خودکار فایل جدید';
-    const result=improved.matchingSearch;const previous=result.baseline;source.textContent+=' | تلاش تطبیق '+fa(matchingAttempt)+' | '+fa(result.trials)+' روش بررسی شد | فاکتورهای منتخب '+fa(result.score.invoices)+' | کاهش '+fa(result.score.qty)+' عدد | بهبود این تلاش: '+fa(result.score.invoices-previous.invoices)+' فاکتور و '+fa(result.score.qty-previous.qty)+' عدد.';
-  }catch(error){
-    source.textContent='دریافت گزارش ناموفق: '+(error.message||'خطا')+'؛ داده‌های قبلی حذف نشدند.';
-  }finally{
-    livePending=false;b.disabled=false;b.textContent=previous;
-  }
+ if(livePending||!graphVisible())return true;
+ const button=E('graphLiveRefresh'),source=E('graphSource');livePending=true;if(button)button.disabled=true;
+ try{
+  const response=await fetch('/api/mihan-graph?ts='+Date.now(),{credentials:'same-origin',cache:'no-store',headers:{accept:'application/json'}});
+  const payload=await response.json().catch(()=>({}));if(!response.ok)throw Error(payload.error||'دسترسی به گزارش فعال ممکن نیست');
+  if(payload.source!=='database'||!Array.isArray(payload.stock)||!Array.isArray(payload.allocation))throw Error('گزارش دریافت‌شده کامل نیست');
+  if(!graphVisible())return true;
+  // Same active payload must not rerun expensive matching or redraw the current view.
+  const signature=JSON.stringify(payload);
+  if(signature!==liveSignature){matchingAttempt++;const improved=matchingGraphFor(payload);liveReport=payload;liveSignature=signature;if(storedReport)refresh(storedReport,storedRoots);graphStockSummaryRender(payload,improved);liveReportText(payload,improved);}
+  else liveReportText(liveReport,matchingGraphFor(liveReport));
+  return true;
+ }catch(error){if(source)source.textContent='دریافت گزارش ناموفق: '+(error.message||'خطا')+'؛ داده‌های قبلی حذف نشدند.';return false;}
+ finally{livePending=false;if(button)button.disabled=false;}
+}
+function searchMoreMatching(){
+ if(livePending)return;const base=liveReport||storedReport;if(!base)return;
+ matchingAttempt++;matchingGraphCache.delete(base);const improved=matchingGraphFor(base);if(storedReport)refresh(storedReport,storedRoots);graphStockSummaryRender(base,improved);liveReportText(base,improved);
 }
 function init(){if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',graphDailyUploadControls,{once:true});else graphDailyUploadControls();if(!E('graphCanvas'))return;graphXmlFooter();
-  const style=el('style');style.textContent="\n  .mihan-overview-bar{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:16px}\n  .mihan-overview-title{display:flex;flex-direction:column;gap:2px;color:#17436d}\n  .mihan-overview-title strong{font-size:16px}\n  .mihan-overview-title span,.mihan-overview-count{font-size:12px;color:#4b647b}\n  .mihan-overview-tree{max-height:none;direction:rtl}\n  .mihan-overview-supplier{background:#fff;border:1px solid #d7e1eb;border-right:4px solid #17639b;margin:11px 0;border-radius:9px;padding:6px 10px}\n  .mihan-overview-supplier>summary{cursor:pointer;display:flex;justify-content:space-between;gap:10px;align-items:center;padding:10px 6px;flex-wrap:wrap;color:#1c405d;list-style:disclosure-closed}\n  .mihan-overview-supplier>summary span{font-size:12px;color:#55768d}\n  .mihan-overview-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(205px,1fr));gap:9px;padding:8px 2px 13px}\n  .mihan-overview-item{display:flex;flex-direction:column;gap:4px;min-height:106px;direction:rtl;text-align:right;color:#233850;white-space:normal;background:#f7fbff;border:1px solid #bfcee0;border-right:4px solid #2975b2;border-radius:8px;padding:9px;cursor:pointer}\n  .mihan-overview-item:hover,.mihan-overview-item:focus-visible{outline:2px solid #1d659b;background:#e8f3ff}\n  .mihan-overview-item strong{font-size:13px}\n  .mihan-overview-item span{font-size:12px;overflow-wrap:anywhere}\n  .mihan-overview-item small{font-size:11px;color:#4b667a}\n  ";document.head.append(style);const overviewButton=el('button','نمای تک‌کد انبار');overviewButton.id='graphOverview';overviewButton.type='button';const fit=E('graphFit');fit?.parentNode?.insertBefore(overviewButton,fit);overviewButton.onclick=()=>{overview=!overview;closed.clear();selectedNode=overview?'overview:root':'stock';overviewButton.textContent=overview?'نمای تک‌کد انبار':'نمای کلی همه انبارها';render();};E('graphLiveRefresh').onclick=loadLive;E('graphStock').onchange=()=>{
+  const style=el('style');style.textContent="\n  .mihan-overview-bar{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:16px}\n  .mihan-overview-title{display:flex;flex-direction:column;gap:2px;color:#17436d}\n  .mihan-overview-title strong{font-size:16px}\n  .mihan-overview-title span,.mihan-overview-count{font-size:12px;color:#4b647b}\n  .mihan-overview-tree{max-height:none;direction:rtl}\n  .mihan-overview-supplier{background:#fff;border:1px solid #d7e1eb;border-right:4px solid #17639b;margin:11px 0;border-radius:9px;padding:6px 10px}\n  .mihan-overview-supplier>summary{cursor:pointer;display:flex;justify-content:space-between;gap:10px;align-items:center;padding:10px 6px;flex-wrap:wrap;color:#1c405d;list-style:disclosure-closed}\n  .mihan-overview-supplier>summary span{font-size:12px;color:#55768d}\n  .mihan-overview-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(205px,1fr));gap:9px;padding:8px 2px 13px}\n  .mihan-overview-item{display:flex;flex-direction:column;gap:4px;min-height:106px;direction:rtl;text-align:right;color:#233850;white-space:normal;background:#f7fbff;border:1px solid #bfcee0;border-right:4px solid #2975b2;border-radius:8px;padding:9px;cursor:pointer}\n  .mihan-overview-item:hover,.mihan-overview-item:focus-visible{outline:2px solid #1d659b;background:#e8f3ff}\n  .mihan-overview-item strong{font-size:13px}\n  .mihan-overview-item span{font-size:12px;overflow-wrap:anywhere}\n  .mihan-overview-item small{font-size:11px;color:#4b667a}\n  ";document.head.append(style);const overviewButton=el('button','نمای تک‌کد انبار');overviewButton.id='graphOverview';overviewButton.type='button';const fit=E('graphFit');fit?.parentNode?.insertBefore(overviewButton,fit);overviewButton.onclick=()=>{overview=!overview;closed.clear();selectedNode=overview?'overview:root':'stock';overviewButton.textContent=overview?'نمای تک‌کد انبار':'نمای کلی همه انبارها';render();};E('graphLiveRefresh').onclick=searchMoreMatching;const wakeGraph=visibleReadLoop(loadLive,graphVisible,300000);setTimeout(wakeGraph,0);document.querySelector('[data-tab="tree"]')?.addEventListener('click',()=>setTimeout(wakeGraph,0));E('graphStock').onchange=()=>{
   selected=E('graphStock').value;
   if(overview){openStockCard(selected);return;}
   closed.clear();selectedNode='stock';render();
@@ -2312,13 +2322,14 @@ function graphDailyUploadControls(){
  for(const [key,label,multi] of [['sales','فروش و رسیدهای انبار سپیدار',false],['stock','سه گزارش انبار مجازی آیمد',true],['inbound','اسناد توزیعی دریافتی (در صورت تغییر)',false],['results','گزارش تجمیعی نتایج XML قبلی',false]]){
   const cell=el('label',label),input=el('input');input.type='file';input.accept='.xlsx,.xls,.xlsm,.csv';input.multiple=multi;input.style.cssText='display:block;width:100%;margin:6px 0';inputs[key]=input;cell.append(input);form.append(cell);
  }
- const save=el('button','ذخیره فایل‌های جدید برای تطبیق'),reload=el('button','بررسی آخرین فایل‌ها');save.type=reload.type='button';
- const actions=el('div');actions.style.cssText='display:flex;flex-wrap:wrap;gap:8px;margin:12px 0';actions.append(save,reload);
+ const save=el('button','ذخیره فایل‌های جدید برای تطبیق');save.type='button';
+ const actions=el('div');actions.style.cssText='display:flex;flex-wrap:wrap;gap:8px;margin:12px 0';actions.append(save);
  box.append(title,notice,form,actions,status,info);panel.prepend(box);
  const labels={daily_sepidar:'فاکتورها و رسیدهای سپیدار',daily_stock_1:'انبار ۱',daily_stock_2:'انبار ۲',daily_stock_3:'انبار ۳',daily_inbound:'اسناد دریافتی',daily_xml_results:'نتایج XML'};
  async function call(body){const res=await fetch('/api/mihan-daily-files',{credentials:'same-origin',cache:'no-store',...(body?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}:{})});const j=await res.json();if(!res.ok)throw Error(j.error||'ارتباط ناموفق');return j;}
- async function show(){try{const data=await call();info.replaceChildren();const list=new Map((data.files||[]).map(f=>[f.kind,f]));for(const [kind,label] of Object.entries(labels)){const f=list.get(kind);info.append(el('p',label+' — '+(f?f.filename+' | '+new Date(f.updated_at).toLocaleString('fa-IR'):'هنوز فایل جدید ذخیره نشده')));}status.textContent='تاریخ مبنای گزارش: '+(data.snapshot||'نامشخص')+' | امروز: '+(data.today||'نامشخص')+' | '+data.message;}catch(e){status.textContent=e.message;}}
- reload.onclick=show;
+ let showingFiles=false;
+ async function show(){if(showingFiles)return true;showingFiles=true;try{const data=await call();info.replaceChildren();const list=new Map((data.files||[]).map(f=>[f.kind,f]));for(const [kind,label] of Object.entries(labels)){const f=list.get(kind);info.append(el('p',label+' — '+(f?f.filename+' | '+new Date(f.updated_at).toLocaleString('fa-IR'):'هنوز فایل جدید ذخیره نشده')));}status.textContent='تاریخ مبنای گزارش: '+(data.snapshot||'نامشخص')+' | امروز: '+(data.today||'نامشخص')+' | '+data.message;return true;}catch(e){status.textContent=e.message;return false;}finally{showingFiles=false;}}
+ const wakeFiles=visibleReadLoop(show,()=>!!panel.getClientRects().length&&!save.disabled&&!Object.values(inputs).some(i=>i.files.length),180000);document.querySelector('[data-tab="workspace"]')?.addEventListener('click',()=>setTimeout(wakeFiles,0));
  save.onclick=async()=>{
   const stock=[...inputs.stock.files];
   if(stock.length&&stock.length!==3){status.textContent='هر سه گزارش انبار مجازی را همزمان انتخاب کنید.';return;}
@@ -2326,7 +2337,7 @@ function graphDailyUploadControls(){
   const files=[['daily_sepidar',inputs.sales.files[0]],...stock.map((f,i)=>['daily_stock_'+(i+1),f]),['daily_inbound',inputs.inbound.files[0]],['daily_xml_results',inputs.results.files[0]]].filter(x=>x[1]);
   if(!files.length){status.textContent='حداقل یک فایل جدید انتخاب کنید.';return;}
   if(files.some(([,f])=>!f.size||f.size>8*1024*1024||!/\.(xlsx|xls|xlsm|csv)$/i.test(f.name))){status.textContent='فقط گزارش Excel یا CSV تا ۸ مگابایت برای هر فایل پذیرفته می‌شود.';return;}
-  save.disabled=reload.disabled=true;
+  save.disabled=true;
   try{
    const meta=[];
    for(const [kind,f] of files){
@@ -2337,9 +2348,9 @@ function graphDailyUploadControls(){
    }
    const result=await call({op:'commit',files:meta});if(!result.ok)throw Error('ذخیره کامل انجام نشد');
    Object.values(inputs).forEach(i=>i.value='');await show();
-  }catch(e){status.textContent='به‌روزرسانی انجام نشد: '+e.message+'؛ گزارش فعال تغییر نکرد.';}finally{save.disabled=reload.disabled=false;}
+  }catch(e){status.textContent='به‌روزرسانی انجام نشد: '+e.message+'؛ گزارش فعال تغییر نکرد.';}finally{save.disabled=false;}
  };
- show();
+ wakeFiles();
 }
 
 init();window.MihanGraph={refresh};
