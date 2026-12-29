@@ -1,0 +1,41 @@
+name: IMED deployed read-only route verification
+on:
+  push:
+    branches: [verify-live-views-20261229]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: GET-only anonymous entry and access checks
+        shell: bash
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict'
+          const proxy='https://meditoos.ir/dashboard/imed-manager'
+          const direct='https://imed-manager-site.mahdigithub28.workers.dev'
+          const probes=[
+            ['proxy login',proxy+'/login',[200],/ورود|رمز/],
+            ['proxy recovery',proxy+'/forgot-password.html',[200],/ورود|رمز/],
+            ['proxy entry',proxy,[302,303,307,403]],
+            ['proxy graph',proxy+'/api/mihan-graph',[401,403]],
+            ['proxy file metadata',proxy+'/api/mihan-daily-files',[401,403]],
+            ['proxy document history',proxy+'/api/mihan-document-review',[401,403]],
+            ['proxy session',proxy+'/api/session',[401]],
+            ['worker matching',direct+'/matching',[302,303,307,401,403]],
+            ['worker login',direct+'/login',[200],/ورود|رمز/],
+            ['worker graph',direct+'/api/mihan-graph',[401,403]],
+            ['worker file metadata',direct+'/api/mihan-daily-files',[401,403]],
+            ['worker history',direct+'/api/mihan-document-review',[401,403]],
+            ['worker session',direct+'/api/session',[401]]
+          ]
+          for(const [name,url,expected,body] of probes){
+            const r=await fetch(url,{method:'GET',redirect:'manual',signal:AbortSignal.timeout(20000),headers:{'cache-control':'no-cache'}})
+            console.log(name,r.status)
+            assert.ok(expected.includes(r.status),name+': unexpected status '+r.status)
+            if(r.status>=300&&r.status<400&&name.endsWith('entry')||r.status>=300&&r.status<400&&name==='worker matching')assert.match(r.headers.get('location')||'',/\/login/)
+            if(body)assert.match(await r.text(),body)
+          }
+          console.log('GET-only smoke success; no write, registration or confirmation call.')
+          JS
